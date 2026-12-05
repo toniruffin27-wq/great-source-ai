@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
+import android.content.DialogInterface;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
@@ -432,6 +433,7 @@ public class MainActivity extends Activity implements Reply.Host {
     @Override
     public void onBackPressed() {
         if (dialogueActive) { endDialogue(true); return; }
+        if (!locked && !pages.isEmpty()) { pages.get(pages.size() - 1).dismiss(); return; }   // v1.0.9: Back closes the top page
         super.onBackPressed();
     }
 
@@ -526,6 +528,7 @@ public class MainActivity extends Activity implements Reply.Host {
         pill.addView(chatTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         brainPill = pill(SevBrain.pillLabel(currentBrainMode()), false);
         brainPill.setOnClickListener(v -> { haptic(v); cycleBrain(); });
+        brainPill.setOnLongClickListener(v -> { haptic(v); showBrainPage(); return true; });   // v1.0.9: the Brain page
         refreshBrainPill();
         pill.addView(brainPill, pillParams());
         usagePill = pill("–/50", false);
@@ -938,7 +941,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (brainPill == null) return;
         String mode = currentBrainMode();
         brainPill.setText(SevBrain.pillLabel(mode));
-        brainPill.setContentDescription("Brain: " + SevBrain.pillExplain(mode) + " Tap to switch.");
+        brainPill.setContentDescription("Brain: " + SevBrain.pillExplain(mode) + " Tap to switch, long-press for the Brain page.");
     }
 
     /** v1.0.8: one tap switches Auto -> Online only -> Sev only; no Save step. The next reply uses it. */
@@ -1063,6 +1066,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showLock() {
         locked = true;
+        setPagesLocked(true);
         lockView.setVisibility(View.VISIBLE);
         lockView.bringToFront();
         codeInput.setText("");
@@ -1092,6 +1096,7 @@ public class MainActivity extends Activity implements Reply.Host {
         locked = false;
         if (lockMsg != null) lockMsg.setText("");
         if (lockView != null) lockView.setVisibility(View.GONE);
+        setPagesLocked(false);
         if (codeInput != null) {
             codeInput.setText("");
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -1551,6 +1556,15 @@ public class MainActivity extends Activity implements Reply.Host {
         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "submit source=" + (typed ? "typed" : source == SRC_TALK ? "talk" : "live") + " live=" + live + " busy=" + busy + " chat=" + chat.id);
         if (live) dialogue.userSaid(text);
         if (busy && typed) return false;   // the SEND button is STOP while a reply streams
+        // v1.0.9: "send that to my bot Robert" goes to SourceBots, never to the chat model
+        final BotCommand.Parsed botCmd = attach == null ? BotCommand.parse(text) : null;
+        if (botCmd != null) {
+            if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
+            sendToNamedBot(botCmd);
+            if (live) dialogueResume();
+            else if (source == SRC_TALK && talkActive) ui.postDelayed(this::talkListen, 400);
+            return true;
+        }
         // v1.0.5: "make a video of X" / "animate my last picture" -> free animated clip made on the tablet (no chat model call)
         final ClipMaker.Request clipReq = attach == null ? ClipMaker.parse(text) : null;
         if (clipReq != null && !busy) {
@@ -2255,7 +2269,7 @@ public class MainActivity extends Activity implements Reply.Host {
         });
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showThemed(themedDialog("Memory").setView(sv).setPositiveButton("Done", null));
+        showPage(page("Memory").setView(sv).setPositiveButton("Done", null));
     }
 
     // ---- test hooks (only compiled in when built with -PtestHooks; never in the delivered APK) ----
@@ -2387,17 +2401,73 @@ public class MainActivity extends Activity implements Reply.Host {
         if (cm != null) { cm.setPrimaryClip(ClipData.newPlainText("Great Source AI", s)); toast("Copied"); }
     }
 
-    /** v1.0.8: opens SourceBots with the reply text as a draft (she picks the bot and taps SEND there). Only the visible reply is sent. */
+    /**
+     * v1.0.8/1.0.9: opens SourceBots with the reply text as a draft (she picks the bot and taps SEND there).
+     * v1.0.9: a brand-new Intent on every tap, its own task (FLAG_ACTIVITY_NEW_TASK), a unique identity and request id,
+     * and the text in both EXTRA_TEXT and ClipData, so SourceBots can never be handed an older or empty extra.
+     */
     private void sendToSourceBots(String reply) {
         String text = SbLink.clean(reply);
         if (text.isEmpty()) { toast("Nothing to send"); return; }
-        boolean installed;
-        try { getPackageManager().getPackageInfo(SbLink.PACKAGE, 0); installed = true; } catch (Exception e) { installed = false; }
-        if (!installed) { toast(SbLink.NOT_INSTALLED); return; }
-        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(SbLink.PACKAGE);
+        if (!sourceBotsInstalled()) { toast(SbLink.NOT_INSTALLED); return; }
+        Intent i = freshSendIntent(text);
         keepUnlockedOnce = true;
         try { startActivity(i); } catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open SourceBots. Update it to 0.7.1 or newer."); }
     }
+
+    private boolean sourceBotsInstalled() {
+        try { getPackageManager().getPackageInfo(SbLink.PACKAGE, 0); return true; } catch (Exception e) { return false; }
+    }
+
+    private Intent freshSendIntent(String text) {
+        String id = java.util.UUID.randomUUID().toString();
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.setPackage(SbLink.PACKAGE);
+        i.putExtra(Intent.EXTRA_TEXT, text);
+        i.putExtra(BotCommand.EXTRA_REQUEST_ID, id);
+        i.putExtra(BotCommand.EXTRA_SOURCE, BotCommand.SOURCE);
+        i.setClipData(ClipData.newPlainText("Great Source AI", text));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Build.VERSION.SDK_INT >= 29) i.setIdentifier(id);
+        return i;
+    }
+
+    /** v1.0.9: "send that to my bot NAME". Explicit intent to SourceBots (contract in NOTES-v1.0.9.md); falls back to the share picker. */
+    private void sendToNamedBot(BotCommand.Parsed cmd) {
+        String lastReply = null, prevUser = null;
+        for (int k = chat.messages.size() - 1; k >= 0; k--) {
+            ChatStore.Message mm = chat.messages.get(k);
+            if (lastReply == null && "assistant".equals(mm.role)) lastReply = Reply.plain(mm.text);
+            if (prevUser == null && "user".equals(mm.role)) prevUser = mm.text;
+            if (lastReply != null && prevUser != null) break;
+        }
+        String text = BotCommand.content(cmd, lastReply, prevUser);
+        if (text.isEmpty()) { reportNote("There's nothing to send to " + cmd.botName + " yet. Ask me something first, or say \u201Csend this to my bot " + cmd.botName + ": \u2026\u201D."); return; }
+        if (!sourceBotsInstalled()) { reportNote(SbLink.NOT_INSTALLED); return; }
+        if (busy && !lastReplyComplete()) toast("The reply is still coming in; sending what's there now");
+        String id = java.util.UUID.randomUUID().toString();
+        Intent i = new Intent(BotCommand.ACTION);
+        i.setPackage(SbLink.PACKAGE);
+        i.putExtra(BotCommand.EXTRA_BOT_NAME, cmd.botName);
+        i.putExtra(BotCommand.EXTRA_TEXT, text);
+        i.putExtra(BotCommand.EXTRA_SOURCE, BotCommand.SOURCE);
+        i.putExtra(BotCommand.EXTRA_START, true);
+        i.putExtra(BotCommand.EXTRA_REQUEST_ID, id);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Build.VERSION.SDK_INT >= 29) i.setIdentifier(id);
+        boolean handled = i.resolveActivity(getPackageManager()) != null;
+        if (!handled) i = freshSendIntent(text);   // older SourceBots: plain share (it shows its own bot picker)
+        keepUnlockedOnce = true;
+        try {
+            startActivity(i);
+            if (handled) { reportNote(BotCommand.confirmLine(cmd.botName)); toast("Sending to " + cmd.botName + " in SourceBots"); }
+            else reportNote("Your SourceBots is too old to pick \u201C" + cmd.botName + "\u201D by name, so it opened its bot picker instead. Update SourceBots to send to a bot by name.");
+        } catch (Exception e) { keepUnlockedOnce = false; reportNote("Couldn't open SourceBots. Update it to the newest version."); }
+    }
+
+    /** True when the newest assistant reply is not still streaming. */
+    private boolean lastReplyComplete() { return stream == null; }
 
     private void shareText(String s) {
         Intent i = new Intent(Intent.ACTION_SEND);
@@ -2650,8 +2720,8 @@ public class MainActivity extends Activity implements Reply.Host {
         list.setOrientation(LinearLayout.VERTICAL);
         ScrollView sv = new ScrollView(this);
         sv.addView(list);
-        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
-        final AlertDialog[] dlg = new AlertDialog[1];
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));   // v1.0.9: fills the All chats page
+        final Page[] dlg = new Page[1];
         final Runnable fill = new Runnable() {
             @Override public void run() {
                 list.removeAllViews();
@@ -2701,7 +2771,7 @@ public class MainActivity extends Activity implements Reply.Host {
             @Override public void afterTextChanged(Editable s) { fill.run(); }
         });
         fill.run();
-        dlg[0] = showThemed(themedDialog("All chats").setView(box)
+        dlg[0] = showPage(page("All chats").setView(box).fill()
                 .setPositiveButton("New chat", (d, w) -> newChat())
                 .setNegativeButton("Close", null));
     }
@@ -2948,7 +3018,7 @@ public class MainActivity extends Activity implements Reply.Host {
         box.addView(pb, pp);
         box.addView(dialogText("Resets at 00:00 UTC (" + Usage.resetLocal() + " your time).\n" + Usage.creditsText(this)
                 + "\nThis app counted " + Usage.localCount(this) + " today; OpenRouter " + Usage.updatedText(this) + "."));
-        showThemed(themedDialog("Usage").setView(box)
+        showPage(page("Usage").setView(box)
                 .setPositiveButton("Refresh", (d, w) -> refreshUsageAsync())
                 .setNegativeButton("Close", null));
     }
@@ -2980,6 +3050,156 @@ public class MainActivity extends Activity implements Reply.Host {
         d.show();
         TapFx.attach(d.getWindow());   // v1.0.8: pressed state + haptic tick in dialogs too
         return d;
+    }
+
+    // =====================================================================================
+    // v1.0.9: full-screen pages (Kate's "separate pages" order). Slide in from the right, Back slides out.
+    // =====================================================================================
+
+    private final List<Page> pages = new ArrayList<>();
+
+    private Page.Builder page(String title) { return new Page.Builder(title); }
+
+    private Page showPage(final Page.Builder b) {
+        final Page pg = new Page(b.title, this::closePage);
+        pg.onDismiss = b.onDismiss;
+        FrameLayout host = new FrameLayout(this);
+        host.setBackground(new Backdrop(th, Backdrop.Kind.PLAIN, dens, null));   // the same peach sky as the chat
+        host.setClickable(true);       // nothing under the page can be tapped
+        host.setFocusable(true);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(10), dp(6), dp(10), dp(10));
+        host.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("\u2039");
+        back.setTextSize(28);
+        back.setGravity(Gravity.CENTER);
+        back.setTextColor(th.night ? c("#F3E2B3") : th.fieldText);
+        back.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 12));   // gold outline like the top-bar buttons
+        back.setContentDescription("Back");
+        back.setClickable(true);
+        back.setOnClickListener(v -> { haptic(v); pg.dismiss(); });
+        bar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView t = goldText(b.title, serifSC != null ? serifSC : Typeface.DEFAULT_BOLD, 24);
+        t.setPadding(dp(12), 0, dp(8), 0);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(th.dialogBg, c(GOLD), 14));
+        card.setPadding(dp(2), dp(10), dp(2), dp(10));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
+        cp.topMargin = dp(8);
+        col.addView(card, cp);
+        View content;
+        if (b.items != null) {
+            LinearLayout list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            list.setPadding(dp(14), dp(4), dp(14), dp(4));
+            for (int k = 0; k < b.items.length; k++) {
+                final int which = k;
+                TextView row = new TextView(this);
+                row.setText(b.items[k]);
+                row.setTextSize(15);
+                row.setTextColor(th.dialogText);
+                row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                row.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 12));
+                row.setClickable(true);
+                row.setOnClickListener(v -> { haptic(v); if (b.itemsListener != null) b.itemsListener.onClick(pg, which); pg.dismiss(); });
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rp.bottomMargin = dp(6);
+                list.addView(row, rp);
+            }
+            ScrollView sv = new ScrollView(this);
+            sv.addView(list);
+            content = sv;
+        } else if (b.view == null) {
+            content = new View(this);
+        } else if (b.fill || b.view instanceof ScrollView) {
+            content = b.view;
+        } else {
+            ScrollView sv = new ScrollView(this);
+            sv.addView(b.view);
+            content = sv;
+        }
+        if (content.getParent() instanceof ViewGroup) ((ViewGroup) content.getParent()).removeView(content);
+        card.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        if (b.pos != null || b.neg != null || b.neu != null) {
+            LinearLayout btns = new LinearLayout(this);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            btns.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            btns.setPadding(0, dp(8), 0, 0);
+            if (b.neu != null) btns.addView(pageButton(pg, b.neu, b.neuL, DialogInterface.BUTTON_NEUTRAL, false));
+            View gap = new View(this);
+            btns.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
+            if (b.neg != null) btns.addView(pageButton(pg, b.neg, b.negL, DialogInterface.BUTTON_NEGATIVE, false));
+            if (b.pos != null) btns.addView(pageButton(pg, b.pos, b.posL, DialogInterface.BUTTON_POSITIVE, true));
+            col.addView(btns, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        pg.root = host;
+        pages.add(pg);
+        int at = lockView != null && lockView.getParent() == frame ? frame.indexOfChild(lockView) : frame.getChildCount();
+        frame.addView(host, at, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (locked) host.setVisibility(View.INVISIBLE);
+        float w = frame.getWidth() > 0 ? frame.getWidth() : getResources().getDisplayMetrics().widthPixels;
+        host.setTranslationX(w);
+        host.animate().translationX(0f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+        hideKeyboard();
+        return pg;
+    }
+
+    private View pageButton(final Page pg, String label, final DialogInterface.OnClickListener l, final int which, boolean primary) {
+        TextView btn;
+        if (primary) btn = goldButton(label);
+        else {
+            btn = pill(label, false);
+            btn.setTextSize(14);
+        }
+        btn.setClickable(true);
+        btn.setOnClickListener(v -> { haptic(v); if (l != null) l.onClick(pg, which); pg.dismiss(); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        lp.leftMargin = dp(8);
+        btn.setLayoutParams(lp);
+        return btn;
+    }
+
+    private void closePage(final Page pg, boolean animate) {
+        if (pg.closed) return;
+        pg.closed = true;
+        pages.remove(pg);
+        final View v = pg.root;
+        hideKeyboard();
+        if (v != null) {
+            if (animate && v.getVisibility() == View.VISIBLE && v.getWidth() > 0) {
+                v.animate().translationX(v.getWidth()).setDuration(220).setInterpolator(new android.view.animation.AccelerateInterpolator(1.4f))
+                        .withEndAction(() -> { if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v); }).start();
+            } else if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+        }
+        if (pg.onDismiss != null) try { pg.onDismiss.onDismiss(pg); } catch (Exception ignored) {}
+    }
+
+    /** Pages hide under the app lock (and are skipped by TalkBack) and come back after the code. */
+    private void setPagesLocked(boolean lockedNow) {
+        for (Page p : pages) if (p.root != null) {
+            p.root.setVisibility(lockedNow ? View.INVISIBLE : View.VISIBLE);
+            p.root.setImportantForAccessibility(lockedNow ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+    }
+
+    private void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && frame != null) imm.hideSoftInputFromWindow(frame.getWindowToken(), 0);
+        } catch (Exception ignored) {}
     }
 
     private TextView dialogText(String s) {
@@ -4464,7 +4684,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     LinearLayout gl = new LinearLayout(this);
                     gl.setOrientation(LinearLayout.VERTICAL);
                     gl.setPadding(dp(20), dp(4), dp(20), 0);
-                    final AlertDialog[] dd = new AlertDialog[1];
+                    final Page[] dd = new Page[1];
                     for (final String[] one : fgv) {
                         LinearLayout row = new LinearLayout(this);
                         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -4483,7 +4703,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     }
                     ScrollView gsv = new ScrollView(this);
                     gsv.addView(gl);
-                    dd[0] = showThemed(themedDialog("Google Cloud voices").setView(gsv).setNegativeButton("Close", null));
+                    dd[0] = showPage(page("Google Cloud voices").setView(gsv).setNegativeButton("Close", null));
                 });
             }).start();
         });
@@ -4521,7 +4741,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showThemed(themedDialog("Voice").setView(sv)
+        showPage(page("Voice").setView(sv)
                 .setPositiveButton("Save", (d, w) -> {
                     if (ttsEngineInUse != null) prefs.edit().putString("ttsEngine", ttsEngineInUse).apply();
                     if (Features.VOICES) prefs.edit().putString("gcloudKey", gKey.getText().toString().trim()).putString("gcloudVoice", gVoice[0]).apply();
@@ -4690,7 +4910,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showThemed(themedDialog("Settings").setView(sv)
+        showPage(page("Settings").setView(sv)
                 .setPositiveButton("Save", (d, w) -> {
                     float newScale = TEXT_SCALES[scaleIdx[0]];
                     boolean recreateNeeded = night[0] != th.night || Math.abs(newScale - textScale()) > 0.01f;
@@ -4760,7 +4980,7 @@ public class MainActivity extends Activity implements Reply.Host {
             final List<String> slugs = new ArrayList<>(Arrays.asList(pickSlugs()));
             final List<String> labels = new ArrayList<>(Arrays.asList(pickLabels()));
             if (!chat && kindDefault != null && !kindDefault.isEmpty() && !slugs.contains(kindDefault)) { slugs.add(0, kindDefault); labels.add(0, kindDefault + " (default " + kind.toLowerCase(Locale.US) + " model)"); }
-            showThemed(themedDialog(kind + " model").setItems(labels.toArray(new String[0]), (d, which) -> {
+            showPage(page(kind + " model").setItems(labels.toArray(new String[0]), (d, which) -> {
                 String sl = slugs.get(which);
                 f.setText(sl);
                 if (chat && LocalLlm.isLocal(sl)) {
@@ -4963,7 +5183,7 @@ public class MainActivity extends Activity implements Reply.Host {
         box.addView(dialogTextSmall(bl.isEmpty() ? "Nothing blocked since the app started." : bs.toString().trim()));
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showThemed(themedDialog("Privacy").setView(sv)
+        showPage(page("Privacy").setView(sv)
                 .setPositiveButton("Save", (d, w) -> {
                     boolean turningOn = priv.isChecked() && !prefs.getBoolean("privateMode", false);
                     prefs.edit().putBoolean("privateMode", priv.isChecked()).putBoolean("denyDataCollection", deny.isChecked())
@@ -4988,7 +5208,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
-        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library"};
+        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -5004,6 +5224,8 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 10: showPrivacy(); break;
                 case 11: shareAllMedia(); break;
                 case 12: showPictureLibrary(); break;
+                case 13: showBrainPage(); break;
+                case 14: showManual(); break;
                 default: stopTalk(); showLock(); break;
             }
             return true;
@@ -5164,8 +5386,72 @@ public class MainActivity extends Activity implements Reply.Host {
         }).start();
     }
 
+    /** v1.0.9: Brain page. The three brain modes with what each does; one tap picks it (same switches as the pill). */
+    private void showBrainPage() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), dp(8));
+        final Page[] holder = new Page[1];
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            box.removeAllViews();
+            box.addView(dialogTextSmall("Which brain answers your chats. Only free models are used online. You can also tap the brain pill on the chat screen to switch."));
+            String cur = currentBrainMode();
+            for (final String mode : new String[]{SevBrain.MODE_AUTO, SevBrain.MODE_ONLINE, SevBrain.MODE_SEV}) {
+                boolean on = mode.equals(cur);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(14), dp(12), dp(14), dp(12));
+                row.setBackground(on ? goldFill() : rounded(Color.TRANSPARENT, th.fieldStroke, 12));
+                TextView t = new TextView(this);
+                t.setText((on ? "\u2713 " : "") + SevBrain.pillLabel(mode));
+                t.setTypeface(Typeface.DEFAULT_BOLD);
+                t.setTextSize(16);
+                t.setTextColor(on ? Color.BLACK : th.dialogText);
+                row.addView(t);
+                TextView d = new TextView(this);
+                d.setText(SevBrain.pillExplain(mode));
+                d.setTextSize(13);
+                d.setTextColor(on ? Color.BLACK : th.dialogText);
+                row.addView(d);
+                row.setClickable(true);
+                row.setContentDescription(SevBrain.pillExplain(mode) + (on ? " Selected." : ""));
+                row.setOnClickListener(v -> {
+                    haptic(v);
+                    if (busy) { toast("Switch after the current reply finishes"); return; }
+                    boolean[] sw = SevBrain.switchesFor(mode, prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
+                    prefs.edit().putBoolean(SevBrain.PREF_ALWAYS, sw[0]).putBoolean(SevBrain.PREF_FALLBACK, sw[1]).apply();
+                    refreshBrainPill();
+                    fill[0].run();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(8);
+                box.addView(row, lp);
+            }
+            box.addView(dialogTextSmall("Sev's brain runs on this tablet (in Termux: sh ~/sev/sev-start). Chat model now: " + prefs.getString("model", DEFAULT_MODEL)));
+            smallButton(box, "Change the chat model in Settings\u2026", v -> { if (holder[0] != null) holder[0].dismiss(); showSettings(); });
+        };
+        fill[0].run();
+        holder[0] = showPage(page("Brain").setView(box).setPositiveButton("Done", null));
+    }
+
+    /** v1.0.9: the manual for this version, as its own page (assets/gsai_manual.txt). */
+    private void showManual() {
+        String text;
+        StringBuilder sb = new StringBuilder();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(getAssets().open("gsai_manual.txt"), "UTF-8"))) {
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            text = sb.toString().trim();
+        } catch (Exception e) { text = "The manual couldn't be opened."; }
+        TextView tv = dialogText(text);
+        tv.setTextIsSelectable(true);
+        showPage(page("Manual").setView(tv).setPositiveButton("Close", null));
+    }
+
     private void showAbout() {
         String text = "Great Source AI " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ") — UNTESTED ON DEVICE\n\n"
+                + "New in 1.0.9: Settings, Brain, Manual, About, All chats, Memory, Usage, Voice, Privacy and the picture and video libraries are now their own pages that slide in (Back closes them). Say or type \u201Csend that to my bot Robert\u201D to send the last reply to that SourceBots bot (needs SourceBots with send-by-name; older versions open their bot picker).\n\n"
                 + "v1.0.6: paid cloud video was removed on 5 Dec 2026 at Kate's request. The only clips are free, made on this tablet from pictures (slow zoom and pan, 1-second crossfades, 8 s, 1024×1024, no sound). Pictures stay native 1024×1024 FLUX.1 schnell, no upscaling.\n\n"
                 + "A private chat app for OpenAI-compatible services (OpenRouter by default). Chats stay on this phone; "
                 + "the app is locked with your password and hidden from screenshots.\n\n"
@@ -5173,7 +5459,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 + "Free photos: Wikimedia Commons (licence and author shown with each photo).\n"
                 + "Motifs: sacred geometry and Akkadian-inspired art (eight-pointed star, rosettes, ziggurats, wedge frieze, winged sun) — decorative, not real script.\n\n"
                 + "Free models allow 50 requests a day; the limit resets at 00:00 UTC (" + Usage.resetLocal() + " your time).";
-        showThemed(themedDialog("About").setView(dialogText(text)).setPositiveButton("Close", null));
+        showPage(page("About").setView(dialogText(text)).setPositiveButton("Close", null));
     }
 
     // =====================================================================================
@@ -5870,7 +6156,7 @@ public class MainActivity extends Activity implements Reply.Host {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(12), dp(8), dp(12), dp(8));
         List<ClipMaker.Clip> clips = ClipMaker.list(this);
-        final AlertDialog[] holder = new AlertDialog[1];
+        final Page[] holder = new Page[1];
         if (clips.isEmpty()) {
             box.addView(dialogText("No clips in Movies/GreatSourceAI yet. Say \"make a video of …\" or \"animate my last picture\"."));
         } else {
@@ -5891,7 +6177,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        holder[0] = showThemed(themedDialog("Videos").setView(sv).setPositiveButton("Close", null)
+        holder[0] = showPage(page("Videos").setView(sv).setPositiveButton("Close", null)
                 .setNeutralButton("Pictures", (d, w) -> showPictureLibrary()));
     }
 
@@ -5953,7 +6239,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showThemed(themedDialog("Picture library").setView(sv).setPositiveButton("Close", null)
+        showPage(page("Picture library").setView(sv).setPositiveButton("Close", null)
                 .setNeutralButton("Videos", (d, w) -> showClipLibrary()));
     }
 

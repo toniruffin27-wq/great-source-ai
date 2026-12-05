@@ -1,0 +1,55 @@
+GREAT SOURCE AI 1.0.9 (build 25) MANUAL
+UNTESTED ON DEVICE: this build has not been tried on your Samsung Galaxy Tab S11 yet. If anything on the tablet does not match this manual, trust what you see and tell your bots.
+
+
+WHAT GREAT SOURCE AI IS
+Your private chat app on this tablet. Its assistant is called MUI. Chats stay on this tablet, the app is locked with your password, and it is hidden from screenshots. Online answers come from free models only (OpenRouter models ending in :free). When the free limit runs out or you are offline, Sev's brain on this tablet can answer (in Termux: sh ~/sev/sev-start).
+
+
+INSTALL OR UPDATE
+The file is GreatSourceAI-v1.0.9-UNTESTED.apk, for the tablet's arm64 chip, signed with the same key as your current Great Source AI, so it installs over it and keeps your chats and settings. You tap Install yourself.
+After you download it from Drive, this Termux line copies it from Downloads and opens the installer:
+cp ~/storage/downloads/GreatSourceAI-v1.0.9-UNTESTED.apk ~/ && termux-open ~/GreatSourceAI-v1.0.9-UNTESTED.apk
+Or open My Files > Downloads and tap the APK.
+
+
+NEW IN 1.0.9
+
+SEPARATE PAGES.
+These now open as their own full pages instead of pop-ups: Settings, Brain, Manual, About, All chats, Memory, Usage, Voice, Google Cloud voices, Privacy, Picture library, Videos, and the "Chat model" / "Pictures model" choosers. A page slides in from the right over the same peach sky, with a gold outline. Close it with the arrow at the top left or the Android Back gesture; it slides out. Buttons such as Save and Cancel are at the bottom of the page. Every tap still gives the light tick and pressed look. Small yes/no questions (for example "Delete this chat?") are still small pop-ups. If the app locks, open pages are hidden until you unlock.
+
+BRAIN PAGE.
+More > Brain, or press and hold the brain pill at the top of the chat. It lists:
+- Auto: the free online model answers, and Sev's brain takes over when the limit runs out or you are offline.
+- Online only: the free online model answers; no switch to Sev.
+- Sev only: every answer comes from Sev's brain on this tablet.
+Tap one to pick it; it takes effect for the next reply. A single tap on the pill still switches to the next one.
+
+MANUAL PAGE.
+More > Manual shows this manual.
+
+SEND TO A SOURCEBOTS BOT BY NAME.
+Say or type, for example:
+- send that to my bot Robert
+- send it to Robert
+- give this to my bot Robert
+- pass that to Robert
+- send this to my bot Robert: buy oat milk and call the vet
+Great Source does not send that sentence to the AI. It sends the last reply (or, when there is no reply yet, your previous message, or the words after the colon) to the SourceBots bot with that name, and shows "Sent to your SourceBots bot “Robert”." This works in typed chat, Talk mode and Open Dialogue. It needs a SourceBots version that understands sending to a bot by name. With an older SourceBots, its "Send to which bot?" picker opens instead and Great Source tells you to update SourceBots. If SourceBots is not installed, it says so.
+
+SEND TO SOURCEBOTS BUTTON.
+The "Send to SourceBots" button under each reply still opens SourceBots' bot picker. It now hands over a fresh copy of that reply every time you tap it.
+
+
+FROM 1.0.8 (STILL HERE)
+- Screenshot reading: attach, take, paste or share a picture. A free vision model looks at it; if none is available, only the text in the picture is read on the tablet.
+- After an online error, Great Source tries Sev's brain, then a downloaded on-device model.
+- Gold outlines and a light tap tick everywhere.
+
+
+TROUBLESHOOTING
+- "Sev's brain isn't running on this tablet": in Termux run sh ~/sev/sev-start.
+- "No API key yet": open More > Settings, enter your key, tap Save.
+- A page won't close: use the arrow at the top left or Android Back.
+- "send that to my bot ..." went to the AI instead: say it as its own message, starting with send, give or pass, then this, that or it, then to and the bot's name.
+- Nothing arrived in SourceBots: unlock SourceBots first if it asks for its code; the text waits there. If its picker opened instead of the named bot, update SourceBots.
