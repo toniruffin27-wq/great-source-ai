@@ -138,12 +138,6 @@ public class MainActivity extends Activity implements Reply.Host {
             + "Use these sparingly.";
     static final String DEFAULT_IMAGE_BASE_URL = "https://openrouter.ai/api/v1";
     static final String DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-lite-image";
-    static final String DEFAULT_VIDEO_BASE_URL = "https://openrouter.ai/api/v1";
-    /** Empty on purpose: video generation is opt-in. OpenRouter listed no free video model (catalog, 29 Nov 2026). Kate picks a model in Settings; each clip still shows the price and asks first. */
-    static final String DEFAULT_VIDEO_MODEL = "";
-    static final String DEFAULT_VIDEO_SECONDS = "5";
-    static final String DEFAULT_VIDEO_RES = "480p";
-    static final String DEFAULT_VIDEO_ASPECT = "9:16";
     static final String DEFAULT_CLOUD_TTS_MODEL = "fish-audio/s2.1-pro-free:free";
     static final String DEFAULT_CLOUD_TTS_INSTRUCTIONS =
             "Speak in a warm, modern African-American voice with a slight Southern accent; natural, relaxed and friendly.";
@@ -455,8 +449,6 @@ public class MainActivity extends Activity implements Reply.Host {
         if (urlNow.isEmpty() || RetiredVendor.isBaseUrl(urlNow)) ed.putString("baseUrl", DEFAULT_BASE_URL);
         String modelNow = prefs.getString("model", DEFAULT_MODEL);
         if (modelNow == null || modelNow.isEmpty() || RetiredVendor.isChatModel(modelNow)) ed.putString("model", DEFAULT_MODEL);
-        String videoNow = prefs.getString("videoModel", DEFAULT_VIDEO_MODEL);
-        if (RetiredVendor.isVideoModel(videoNow)) ed.putString("videoModel", DEFAULT_VIDEO_MODEL);
         String leftover = RetiredVendor.leftoverKeyPref();
         if (prefs.contains(leftover)) ed.remove(leftover);
         // v4.8: the old built-in on-device model was removed; a saved choice of it (or any local model no longer listed) goes back to the default
@@ -649,7 +641,7 @@ public class MainActivity extends Activity implements Reply.Host {
         imageBtn.setVisibility(View.GONE);
         row.addView(imageBtn, iconParams());
         videoBtn = goldIconButton(R.drawable.ic_film, "Generate video");
-        videoBtn.setOnClickListener(v -> onVideo());
+        videoBtn.setOnClickListener(v -> onClipButton());
         videoBtn.setVisibility(View.GONE);
         row.addView(videoBtn, iconParams());
         send = goldButton("SEND");
@@ -758,7 +750,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 6: showPictureLibrary(); break;
                 case 7: onClipButton(); break;
                 case 3: onImage(); break;
-                default: onVideo(); break;
+                default: onClipButton(); break;
             }
             return true;
         });
@@ -2105,7 +2097,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void handleTestIntent(Intent i) {
-        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "models chat=" + prefs.getString("model", DEFAULT_MODEL) + " video=" + prefs.getString("videoModel", DEFAULT_VIDEO_MODEL) + " pictures=" + prefs.getString("imageModel", DEFAULT_IMAGE_MODEL));
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "models chat=" + prefs.getString("model", DEFAULT_MODEL) + " pictures=" + prefs.getString("imageModel", DEFAULT_IMAGE_MODEL));
         if (!BuildConfig.TEST_HOOKS || i == null || i.getExtras() == null) return;
         Bundle x = i.getExtras();
         if (x.containsKey("test_model")) { prefs.edit().putString("model", x.getString("test_model")).apply(); Log.i("GSAI-TEST", "model set " + x.getString("test_model")); }
@@ -3126,156 +3118,6 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private static boolean isJpeg(byte[] b) { return b != null && b.length > 2 && (b[0] & 0xff) == 0xFF && (b[1] & 0xff) == 0xD8; }
     private static String stamp() { return new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()); }
-
-    // =====================================================================================
-    // Video generation (OpenRouter /videos: price confirm, submit, poll, download)
-    // =====================================================================================
-
-    private String videoKey(String base) {
-        String k = prefs.getString("videoApiKey", "");
-        if (k.isEmpty() && base.contains("openrouter.ai")) k = prefs.getString("apiKey", "");
-        return k;
-    }
-
-    private void onVideo() {
-        final String prompt = input.getText().toString().trim();
-        if (prompt.isEmpty()) { toast("Type a video prompt first"); return; }
-        if (videoRunning) { toast("A video is already being made"); return; }
-        final String base = trimBase(prefs.getString("videoBaseUrl", DEFAULT_VIDEO_BASE_URL));
-        final String key = videoKey(base);
-        if (key.isEmpty()) { addSystem("No video API key. Tap the gear icon.", null); return; }
-        final String model = prefs.getString("videoModel", DEFAULT_VIDEO_MODEL);
-        if (model == null || model.trim().isEmpty() || RetiredVendor.isVideoModel(model)) {
-            addSystem("Video generation is opt-in: pick a video model in Settings first. OpenRouter listed no free video model (catalog checked 29 Nov 2026). Each clip still shows the price and asks before anything is made.", null);
-            return;
-        }
-        if (LocalLlm.isLocal(model)) { addSystem("Video from an on-device model: not connected yet. Pick a cloud video model in Settings \u203a Video model.", null); return; }
-        int s;
-        try { s = Integer.parseInt(prefs.getString("videoSeconds", DEFAULT_VIDEO_SECONDS)); } catch (Exception e) { s = 5; }
-        final int secs = s;
-        final String res = prefs.getString("videoRes", DEFAULT_VIDEO_RES);
-        final String aspect = prefs.getString("videoAspect", DEFAULT_VIDEO_ASPECT);
-        toast("Checking price…");
-        new Thread(() -> {
-            final String price = estimateVideoPrice(base, model, secs, res);
-            runOnUiThread(() -> {
-                String body = "Prompt: " + prompt + "\n\nModel: " + model + "\nLength: " + secs + " s, " + res + ", " + aspect
-                        + "\n\nPrice: " + (price != null ? price : "price unknown, check provider")
-                        + "\n\nCharged to your account when the clip is made.";
-                showThemed(themedDialog("Make this video?").setView(dialogText(body))
-                        .setPositiveButton("Make video", (d, w) -> startVideo(prompt, base, key, model, secs, res, aspect))
-                        .setNegativeButton("Cancel", null));
-            });
-        }).start();
-    }
-
-    /** Estimate from the provider's public model list (no key, no charge). */
-    private static JSONArray videoModelsCache;
-    private static long videoModelsCacheAt;
-    private static String estimateVideoPrice(String base, String model, int secs, String res) {
-        try {
-            if (!base.contains("openrouter.ai")) return null;
-            JSONArray data = videoModelsCache;
-            if (data == null || System.currentTimeMillis() - videoModelsCacheAt > 10 * 60 * 1000L) {
-                data = Net.json("GET", base + "/videos/models", null, null).getJSONArray("data");
-                videoModelsCache = data;
-                videoModelsCacheAt = System.currentTimeMillis();
-            }
-            for (int i = 0; i < data.length(); i++) {
-                JSONObject m = data.getJSONObject(i);
-                if (!model.equals(m.optString("id")) && !model.equals(m.optString("canonical_slug"))) continue;
-                JSONObject p = m.optJSONObject("pricing_skus");
-                if (p == null) return null;
-                double matched = -1, generic = -1;
-                Iterator<String> it = p.keys();
-                while (it.hasNext()) {
-                    String k = it.next();
-                    String lk = k.toLowerCase(Locale.US);
-                    if (lk.contains("input") || lk.contains("image_to_video") || lk.contains("reference") || lk.startsWith("long_")) continue;
-                    if (!lk.contains("second")) continue;
-                    double v;
-                    try { v = Double.parseDouble(p.getString(k)); } catch (Exception e) { continue; }
-                    if (lk.startsWith("cents")) v = v / 100.0;
-                    boolean hasRes = lk.matches(".*_(\\d+p|\\d+k)$");
-                    if (lk.endsWith("_" + res.toLowerCase(Locale.US))) matched = Math.max(matched, v);
-                    else if (!hasRes) generic = Math.max(generic, v);
-                }
-                double rate = matched >= 0 ? matched : generic;
-                if (rate < 0) return null;
-                return String.format(Locale.US, "$%.2f estimate (%d s at $%.4f/s, %s)", rate * secs, secs, rate, res);
-            }
-        } catch (Exception ignored) {}
-        return null;
-    }
-
-    private void startVideo(final String prompt, final String base, final String key, final String model,
-                            final int secs, final String res, final String aspect) {
-        if (videoRunning) return;
-        videoRunning = true;
-        input.setText("");
-        final ChatStore.Chat owner = chat;
-        ChatStore.Message um = new ChatStore.Message("user", "[video] " + prompt);
-        chat.messages.add(um);
-        addMessageView(um, true);
-        store.save(chat);
-        final TextView status = addStatus("Creating video… 0:00");
-        final long t0 = System.currentTimeMillis();
-        final Runnable tick = new Runnable() {
-            @Override public void run() {
-                if (!videoRunning) return;
-                long s = (System.currentTimeMillis() - t0) / 1000;
-                status.setText(String.format(Locale.US, "Creating video… %d:%02d", s / 60, s % 60));
-                ui.postDelayed(this, 1000);
-            }
-        };
-        ui.post(tick);
-        new Thread(() -> {
-            String name = null; String error = null;
-            try {
-                JSONObject req = new JSONObject().put("model", model).put("prompt", prompt)
-                        .put("duration", secs).put("resolution", res).put("aspect_ratio", aspect);
-                JSONObject job = Net.json("POST", base + "/videos", key, req);
-                String id = job.getString("id");
-                long deadline = System.currentTimeMillis() + 5 * 60 * 1000L;
-                JSONObject st = job;
-                while (true) {
-                    String s = st.optString("status", "");
-                    if ("completed".equals(s)) break;
-                    if ("failed".equals(s) || "cancelled".equals(s) || "expired".equals(s))
-                        throw new Exception("Video " + s + (st.has("error") ? ": " + st.optString("error") : ""));
-                    if (System.currentTimeMillis() > deadline)
-                        throw new Exception("Timed out after 5 min (job " + id + "). It may still finish and be billed on the provider side.");
-                    Thread.sleep(5000);
-                    st = Net.json("GET", base + "/videos/" + id, key, null);
-                }
-                name = store.newMediaName(".mp4");
-                File out = store.mediaFile(name);
-                try { Net.download(base + "/videos/" + id + "/content?index=0", key, out, 0); }
-                catch (Exception first) {
-                    JSONArray urls = st.optJSONArray("urls");
-                    if (urls != null && urls.length() > 0) Net.download(urls.getString(0), null, out, 0); else throw first;
-                }
-                if (out.length() == 0) throw new Exception("empty download");
-            } catch (Exception ex) { error = ex instanceof Net.HttpError ? friendly(ex) : errText(ex); name = error == null ? name : null; }
-            final String n = name; final String e = error;
-            runOnUiThread(() -> {
-                videoRunning = false;
-                ui.removeCallbacks(tick);
-                messageList.removeView(status);
-                if (e == null && n != null) {
-                    ChatStore.Message m = new ChatStore.Message("video", prompt);
-                    m.media = n;
-                    owner.messages.add(m);
-                    owner.updated = System.currentTimeMillis();
-                    store.save(owner);
-                    if (chat == owner) { addMessageView(m, true); scrollDown(true); }
-                } else {
-                    addSystem("Video error: " + e, null);
-                }
-                refreshUsageAsync();
-            });
-        }).start();
-    }
 
     // =====================================================================================
     // Downloads
@@ -4478,9 +4320,8 @@ public class MainActivity extends Activity implements Reply.Host {
         section(box, "Connection");
         final EditText key = field(box, "API key", prefs.getString("apiKey", ""), true);
         final EditText url = field(box, "Base URL (OpenAI-compatible)", prefs.getString("baseUrl", DEFAULT_BASE_URL), false);
-        // v4.8: three independent model selectors (Chat / Video / Pictures), each with Add / Delete
+        // Chat and Pictures model selectors (each with Add / Delete). Paid cloud video was removed 5 Dec 2026.
         final EditText model = modelSelector(box, "Chat", prefs.getString("model", DEFAULT_MODEL), DEFAULT_MODEL);
-        final EditText vidModel = modelSelector(box, "Video", prefs.getString("videoModel", DEFAULT_VIDEO_MODEL), DEFAULT_VIDEO_MODEL);
         final EditText imgModel = modelSelector(box, "Pictures", prefs.getString("imageModel", DEFAULT_IMAGE_MODEL), DEFAULT_IMAGE_MODEL);
         smallButton(box, "Add $10 OpenRouter credit (opens openrouter.ai in your browser)\u2026", v -> openCredits());
         final CheckBox localThink = checkbox(Features.LOCAL ? box : new LinearLayout(this), "On-device model: think step by step first (slower; shows Thoughts)", prefs.getBoolean("localThink", false));
@@ -4592,16 +4433,10 @@ public class MainActivity extends Activity implements Reply.Host {
         final EditText imgUrl = field(box, "Image base URL", prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL), false);
         final EditText imgKey = field(box, "Image API key (blank = use API key above)", prefs.getString("imageApiKey", ""), true);
         section(box, "FLUX schnell pictures (same as Sev)");
-        box.addView(dialogTextSmall("Draws a native 1024×1024 picture with Cloudflare Workers AI FLUX.1 schnell. No upscaling. Uses the Workers AI free tier (Sev: resets daily at 00:00 UTC). Needs CF_ACCOUNT_ID and CF_API_TOKEN — not the OpenRouter key. Existing picture and video models above are unchanged."));
+        box.addView(dialogTextSmall("Draws a native 1024×1024 picture with Cloudflare Workers AI FLUX.1 schnell. No upscaling. Uses the Workers AI free tier (Sev: resets daily at 00:00 UTC). Needs CF_ACCOUNT_ID and CF_API_TOKEN — not the OpenRouter key."));
         final EditText cfAcct = field(box, "Cloudflare account ID (CF_ACCOUNT_ID)", prefs.getString("cfAccountId", ""), false);
         final EditText cfTok = field(box, "Cloudflare API token (CF_API_TOKEN)", prefs.getString("cfApiToken", ""), true);
-        final EditText vidUrl = field(box, "Video base URL", prefs.getString("videoBaseUrl", DEFAULT_VIDEO_BASE_URL), false);
-        final EditText vidKey = field(box, "Video API key (blank = use API key above, OpenRouter only)", prefs.getString("videoApiKey", ""), true);
-        final EditText vidSecs = field(box, "Video length (seconds)", prefs.getString("videoSeconds", DEFAULT_VIDEO_SECONDS), false);
-        vidSecs.setInputType(InputType.TYPE_CLASS_NUMBER);
-        final EditText vidRes = field(box, "Video resolution (e.g. 480p, 720p)", prefs.getString("videoRes", DEFAULT_VIDEO_RES), false);
-        final EditText vidAspect = field(box, "Video aspect ratio (e.g. 9:16, 16:9)", prefs.getString("videoAspect", DEFAULT_VIDEO_ASPECT), false);
-        box.addView(dialogTextSmall("Video generation is opt-in and has no default model (OpenRouter listed no free video model, catalog checked 29 Nov 2026). Pick a video model above if you want clips. Images and video that go through OpenRouter cost credits. Both always show a price and ask before anything is made."));
+        box.addView(dialogTextSmall("Clips are free and made on this tablet only (5 Dec 2026): they animate pictures with a slow zoom and pan and 1-second crossfades. 8 seconds, 1024×1024, no sound. Not true AI video. There is no paid cloud video path."));
 
         section(box, "Your data");
         smallButton(box, "Export this chat (.txt / .md)…", v -> exportChat());
@@ -4619,8 +4454,6 @@ public class MainActivity extends Activity implements Reply.Host {
                     boolean recreateNeeded = night[0] != th.night || Math.abs(newScale - textScale()) > 0.01f;
                     String chatModel = model.getText().toString().trim();
                     if (chatModel.isEmpty() || RetiredVendor.isChatModel(chatModel)) chatModel = DEFAULT_MODEL;
-                    String vModel = vidModel.getText().toString().trim();
-                    if (RetiredVendor.isVideoModel(vModel)) vModel = DEFAULT_VIDEO_MODEL;
                     String bUrl = url.getText().toString().trim();
                     if (bUrl.isEmpty() || RetiredVendor.isBaseUrl(bUrl)) bUrl = DEFAULT_BASE_URL;
                     prefs.edit()
@@ -4650,12 +4483,6 @@ public class MainActivity extends Activity implements Reply.Host {
                             .putString("imageApiKey", imgKey.getText().toString().trim())
                             .putString("cfAccountId", cfAcct.getText().toString().trim())
                             .putString("cfApiToken", cfTok.getText().toString().trim())
-                            .putString("videoModel", vModel)
-                            .putString("videoBaseUrl", vidUrl.getText().toString().trim())
-                            .putString("videoApiKey", vidKey.getText().toString().trim())
-                            .putString("videoSeconds", vidSecs.getText().toString().trim())
-                            .putString("videoRes", vidRes.getText().toString().trim())
-                            .putString("videoAspect", vidAspect.getText().toString().trim())
                             .remove(RetiredVendor.leftoverKeyPref())
                             .apply();
                     if (chat != null) { chat.accent = accentHold[0]; store.save(chat); }
@@ -4970,7 +4797,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }));
     }
 
-    private static final String[] SECRET_PREFS = {"apiKey", "imageApiKey", "videoApiKey", "elevenKey", "gcloudKey", "cfApiToken", "cfAccountId"};
+    private static final String[] SECRET_PREFS = {"apiKey", "imageApiKey", "elevenKey", "gcloudKey", "cfApiToken", "cfAccountId"};
     private static boolean isSecretPrefName(String k) {
         if (k == null) return false;
         if (k.equals(RetiredVendor.leftoverKeyPref())) return true;
@@ -5094,7 +4921,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showAbout() {
         String text = "Great Source AI " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ") — UNTESTED ON DEVICE\n\n"
-                + "v1.0.3: same FLUX.1 schnell pictures as v1.0.2 (native 1024×1024, no upscaling, card, Pictures/GreatSourceAI). Video generation is opt-in: there is no default video model, because OpenRouter listed no free one (catalog checked 29 Nov 2026). Pick a model in Settings; the price is always shown and confirmed before a clip is made.\n\n"
+                + "v1.0.6: paid cloud video was removed on 5 Dec 2026 at Kate's request. The only clips are free, made on this tablet from pictures (slow zoom and pan, 1-second crossfades, 8 s, 1024×1024, no sound). Pictures stay native 1024×1024 FLUX.1 schnell, no upscaling.\n\n"
                 + "A private chat app for OpenAI-compatible services (OpenRouter by default). Chats stay on this phone; "
                 + "the app is locked with your password and hidden from screenshots.\n\n"
                 + "Fonts: Italianno and Cormorant SC, SIL Open Font License 1.1.\n"
@@ -5320,7 +5147,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     if (v != null) confirmImage(v, () -> {});
                     onImage();
                     return "Opened the picture prompt (price confirm still required)";
-                case "offer_video": onVideo(); return "Opened the video prompt (price confirm still required)";
+                case "offer_video": onClipButton(); return "Opened the free animated-clip prompt";
                 case "start_talk": startTalk(); return "Talk mode started";
                 case "stop_talk": stopTalk(); return "Talk mode stopped";
                 case "open_dialogue": openDialogue(); return "Open Dialogue started";
@@ -5890,7 +5717,6 @@ public class MainActivity extends Activity implements Reply.Host {
         String n = name.trim().toLowerCase(Locale.US).replace("_", "").replace(" ", "");
         if (n.equals("api") || n.equals("apikey") || n.equals("openrouter") || n.equals("key")) return "apiKey";
         if (n.equals("image") || n.equals("imageapikey") || n.equals("imagekey")) return "imageApiKey";
-        if (n.equals("video") || n.equals("videoapikey") || n.equals("videokey")) return "videoApiKey";
         if (n.equals("eleven") || n.equals("elevenlabs") || n.equals("elevenkey")) return "elevenKey";
         if (n.equals("gcloud") || n.equals("googlecloud") || n.equals("gcloudkey") || n.equals("ttskey")) return "gcloudKey";
         if (n.equals("cf") || n.equals("cftoken") || n.equals("cfapitoken") || n.equals("cloudflare") || n.equals("cloudflaretoken")) return "cfApiToken";
@@ -5903,9 +5729,8 @@ public class MainActivity extends Activity implements Reply.Host {
         if (name == null || name.trim().isEmpty()) return "baseUrl";
         String n = name.trim().toLowerCase(Locale.US).replace(" ", "");
         if (n.toLowerCase(Locale.US).contains("image")) return "imageBaseUrl";
-        if (n.toLowerCase(Locale.US).contains("video")) return "videoBaseUrl";
         if (n.toLowerCase(Locale.US).contains("base") || n.equalsIgnoreCase("url")) return "baseUrl";
-        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) if (k.equalsIgnoreCase(name.trim())) return k;
+        for (String k : new String[]{"baseUrl", "imageBaseUrl"}) if (k.equalsIgnoreCase(name.trim())) return k;
         return null;
     }
 
@@ -5915,7 +5740,7 @@ public class MainActivity extends Activity implements Reply.Host {
             String val = prefs.getString(k, "");
             sb.append("- ").append(k).append(": ").append(val == null || val.isEmpty() ? "not set" : ("set " + AiControl.maskSecret(val))).append('\n');
         }
-        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) {
+        for (String k : new String[]{"baseUrl", "imageBaseUrl"}) {
             String def = "baseUrl".equals(k) ? DEFAULT_BASE_URL : "";
             sb.append("- ").append(k).append("=").append(prefs.getString(k, def)).append('\n');
         }

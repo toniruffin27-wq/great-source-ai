@@ -63,7 +63,7 @@ public final class NetPolicy {
         if (modelDownload) { l.add("huggingface.co + its download CDN (model download in progress)"); }
         if (privateMode()) return l;
         l.add("openrouter.ai");
-        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) {
+        for (String k : new String[]{"baseUrl", "imageBaseUrl"}) {
             String h = host(p.getString(k, ""));
             if (!h.isEmpty() && !l.contains(h)) l.add(h + " (your " + k + ")");
         }
@@ -97,7 +97,7 @@ public final class NetPolicy {
         if (privateMode()) return "Private mode";
         SharedPreferences p = prefs();
         if (h.equals("openrouter.ai")) return null;
-        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) if (h.equals(host(p.getString(k, "")))) return null;
+        for (String k : new String[]{"baseUrl", "imageBaseUrl"}) if (h.equals(host(p.getString(k, "")))) return null;
         if (h.equals("api.elevenlabs.io")) return hasKey(p, "elevenKey") ? null : "no ElevenLabs key";
         if (h.equals("texttospeech.googleapis.com")) return hasKey(p, "gcloudKey") ? null : "no Google Cloud key";
         if ("flux".equals(purpose)) {

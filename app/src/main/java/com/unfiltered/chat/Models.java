@@ -192,7 +192,7 @@ public final class Models {
         }
         // the chosen model was deleted: switch to the first one left
         SharedPreferences p = prefs(c);
-        for (String k : new String[]{"videoModel", "imageModel"}) if (slug.equals(p.getString(k, ""))) p.edit().remove(k).apply();   // back to that kind's default
+        for (String k : new String[]{"imageModel"}) if (slug.equals(p.getString(k, ""))) p.edit().remove(k).apply();   // back to that kind's default
         if (slug.equals(p.getString("model", ""))) p.edit().putString("model", visible(c).get(0).slug).apply();
         return r;
     }

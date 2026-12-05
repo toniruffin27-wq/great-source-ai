@@ -111,7 +111,7 @@ public final class AiControl {
                 return new Action(name, a, true, "Leave this app?", "MUI wants to " + name.replace('_', ' ') + label(a) + ". You still confirm in the other app or the system installer.");
             case "offer_image":
             case "offer_video":
-                return new Action(name, a, true, "Create media?", "MUI wants to offer a " + (name.contains("video") ? "video" : "picture") + label(a) + ". The usual price confirm still appears.");
+                return new Action(name, a, true, "Create media?", "MUI wants to offer a " + (name.contains("video") ? "free animated clip made from pictures on this tablet" : "picture") + label(a) + ". A confirm still appears first.");
             case "tap_text":
             case "type_text":
             case "open_app":
