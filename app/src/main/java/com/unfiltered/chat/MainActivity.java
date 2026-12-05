@@ -1303,6 +1303,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private static String shortModel(String model) {
         if (model == null) return "";
+        if (SevBrain.isSevModel(model)) return SevBrain.LABEL;
         String s = model;
         int slash = s.lastIndexOf('/');
         if (slash >= 0) s = s.substring(slash + 1);
@@ -1641,11 +1642,43 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     /** forcedModel != null: the one automatic fallback attempt after an error / empty reply. */
+    private static final class SevDown extends Exception {
+        SevDown() { super(SevBrain.START_SEV_MESSAGE); }
+    }
+
     private void requestReply(final ChatStore.Message target, final String extra, final String forcedModel) {
         if (busy) return;
-        final String chosen = forcedModel != null ? forcedModel : resolveModel(prefs.getString("model", DEFAULT_MODEL));
+        final boolean sevAlways = prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS);
+        final boolean sevFallback = prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK);
+        final boolean localAvail = Features.LOCAL && Models.firstLocal(this, true) != null && LocalLlm.unsupportedReason() == null;
+        final String chosen;
+        if (forcedModel != null) {
+            chosen = forcedModel;
+        } else {
+            // Optimistic Sev reachability so the UI thread is not blocked; the worker checks for real.
+            SevBrain.Decision pick = SevBrain.decide(sevAlways, sevFallback, !online, NetPolicy.privateMode(),
+                    false, null, null, true, localAvail, false, false);
+            if (pick.source == SevBrain.Source.NONE) {
+                reportNote(pick.message != null ? pick.message : SevBrain.START_SEV_MESSAGE);
+                if (dialogueActive && chat == dialogueChat) dialogueResume();
+                return;
+            } else if (pick.source == SevBrain.Source.SEV) {
+                chosen = SevBrain.MODEL_ID;
+            } else if (pick.source == SevBrain.Source.LOCAL) {
+                String loc = Models.firstLocal(this, true);
+                if (loc == null) {
+                    reportNote(SevBrain.START_SEV_MESSAGE);
+                    if (dialogueActive && chat == dialogueChat) dialogueResume();
+                    return;
+                }
+                chosen = loc;
+            } else {
+                chosen = resolveModel(prefs.getString("model", DEFAULT_MODEL));
+            }
+        }
         final String model = chosen;
-        final boolean local = LocalLlm.isLocal(model);
+        final boolean sev = SevBrain.isSevModel(model);
+        final boolean local = !sev && LocalLlm.isLocal(model);
         String missing = missingKeyFor(model);
         if (missing != null) {
             reportNote(missing);
@@ -1673,10 +1706,10 @@ public class MainActivity extends Activity implements Reply.Host {
         final JSONObject body;
         final JSONArray msgs;
         try {
-            msgs = apiMessages(end, extra, local);
-            body = new JSONObject().put("model", wireModel).put("messages", msgs).put("stream", true);
+            msgs = apiMessages(end, extra, local || sev);
+            body = new JSONObject().put("model", sev ? SevBrain.WIRE_MODEL : wireModel).put("messages", msgs).put("stream", true);
             // v4.6 privacy: on OpenRouter only use providers that don't store or train on prompts
-            if (!local && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
+            if (!local && !sev && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
                 body.put("provider", new JSONObject().put("data_collection", "deny"));
         } catch (Exception e) { addSystem("Could not build the request: " + errText(e), null); return; }
         if (BuildConfig.TEST_HOOKS) testLogRequest(model, body);
@@ -1686,13 +1719,13 @@ public class MainActivity extends Activity implements Reply.Host {
         final ChatStore.Message am;
         if (target == null) {
             am = new ChatStore.Message("assistant", "");
-            am.model = model;
+            am.model = sev ? SevBrain.LABEL : model;
             chat.messages.add(am);
             addMessageView(am, false);
         } else {
             am = target;
             am.text = "";
-            am.model = model;
+            am.model = sev ? SevBrain.LABEL : model;
             am.extra.remove("think");
             am.extra.remove("followups");
             expanded.remove(am);
@@ -1706,7 +1739,7 @@ public class MainActivity extends Activity implements Reply.Host {
         final Net.Stream s = new Net.Stream();
         stream = s;
         setBusy(true);
-        if (talkActive) setTalkState(local && !LocalLlm.loaded(model) ? "Loading the on-device model…" : "Thinking…", false);
+        if (talkActive) setTalkState(sev ? "Asking Sev on this tablet…" : (local && !LocalLlm.loaded(model) ? "Loading the on-device model…" : "Thinking…"), false);
         if (local && !LocalLlm.loaded(model)) toast("Loading the on-device model (a few seconds the first time)…");
         final StringBuilder acc = new StringBuilder();
         final boolean[] queued = {false};
@@ -1731,7 +1764,10 @@ public class MainActivity extends Activity implements Reply.Host {
             };
             try {
                 if (mock != null) full = mock.run(model, s, sink);
-                else if (local) full = runLocal(lspec, msgs, s, sink);
+                else if (sev) {
+                    if (!SevClient.isReachable()) throw new SevDown();
+                    full = s.run(SevBrain.COMPLETIONS_URL, null, body, sink);
+                } else if (local) full = runLocal(lspec, msgs, s, sink);
                 else full = s.run(endpoint(base), key, body, sink);
             } catch (Exception e) { err = e; }
             final String f = full; final Exception e = err;
@@ -1739,7 +1775,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 ui.removeCallbacks(paint);
                 stream = null;
                 setBusy(false);
-                if (!local && mock == null) Usage.countRequest(this, model);   // on-device and mocked turns never count
+                if (!local && !sev && mock == null) Usage.countRequest(this, model);   // on-device, Sev, and mocked turns never count
                 boolean stopped = s.isCancelled();
                 String[] parts = splitReply(f != null ? f : acc.toString());
                 String got = parts[0];
@@ -1811,8 +1847,51 @@ public class MainActivity extends Activity implements Reply.Host {
                     else if (prefs.getBoolean("autoRead", false) && !stopped) speak(OwnerRules.spoken(Reply.plain(am.text), uv), null);
                     if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "final reply" + (uv ? " [" + OwnerRules.UNVERIFIED + "]" : "") + ": " + am.text.replace('\n', ' '));
                 } else {
+                    Integer errCode = (e instanceof Net.HttpError) ? Integer.valueOf(((Net.HttpError) e).code) : null;
+                    String errMsg = e != null ? String.valueOf(e.getMessage()) : null;
+                    boolean afterOnline = !sev && !local;
+                    SevBrain.Decision nextBrain = SevBrain.decide(sevAlways, sevFallback,
+                            !online || (e instanceof UnknownHostException), NetPolicy.privateMode(),
+                            afterOnline, errCode, errMsg,
+                            !sev, localAvail, sev, local);
+                    String tabletNext = null;
+                    if (!stopped && nextBrain.source == SevBrain.Source.SEV) tabletNext = SevBrain.MODEL_ID;
+                    else if (!stopped && nextBrain.source == SevBrain.Source.LOCAL) tabletNext = Models.firstLocal(MainActivity.this, true);
+                    if (tabletNext != null && !tabletNext.equals(model)) {
+                        if (target == null) {
+                            owner.messages.remove(am);
+                            View v = rowOf.remove(am);
+                            if (v != null) messageList.removeView(v);
+                        } else { am.text = oldText; am.model = oldModel; }
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "sev-fallback: " + model + " failed (" + (e == null ? "empty reply" : e.getClass().getSimpleName()) + ") -> " + tabletNext);
+                        if (chat == owner) {
+                            toast(SevBrain.isSevModel(tabletNext) ? "Switching to Sev on this tablet" : "Sev isn't running; using the on-device model");
+                            requestReply(target, extra, tabletNext);
+                            return;
+                        }
+                    }
+                    if (!stopped && nextBrain.source == SevBrain.Source.NONE && nextBrain.message != null) {
+                        if (target == null) {
+                            owner.messages.remove(am);
+                            View v = rowOf.remove(am);
+                            if (v != null) messageList.removeView(v);
+                        } else {
+                            am.text = oldText; am.model = oldModel;
+                            if (oldThink != null) setThink(am, oldThink);
+                            LinearLayout box = boxOf.get(am);
+                            if (box != null) Reply.reset(box);
+                            if (chat == owner) renderAssistant(am, true);
+                        }
+                        store.save(owner);
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "error shown for sev fallback: " + nextBrain.message);
+                        if (chat == owner) addSystem(nextBrain.message, () -> requestReply(target, extra));
+                        if (dialogueActive && owner == dialogueChat) { dialogue.aiFailed(); dialogue.addNote(nextBrain.message); dialogueResume(); }
+                        else if (talkActive && listenOwner == OWNER_TALK) talkListenAgain();
+                        if (!local && !sev) refreshUsageAsync();
+                        return;
+                    }
                     // v4.5: one automatic fallback to another free model before showing Retry (each attempt is a real request)
-                    final String fb = forcedModel == null && !stopped && !local
+                    final String fb = forcedModel == null && !stopped && !local && !sev
                             && !(e instanceof NetPolicy.Blocked)
                             && !(e instanceof Net.HttpError && (((Net.HttpError) e).code == 401 || ((Net.HttpError) e).code == 402))
                             && !(e instanceof UnknownHostException) && online && !isDailyLimit(e) ? fallbackFor(model) : null;
@@ -1842,9 +1921,10 @@ public class MainActivity extends Activity implements Reply.Host {
                         if (chat == owner) renderAssistant(am, true);
                     }
                     store.save(owner);
-                    String msg = e != null ? friendly(e) : "The model sent an empty reply. Try again or pick another model.";
-                    if (BuildConfig.TEST_HOOKS && e != null) Log.i("GSAI-TEST", "error shown for " + e.getClass().getSimpleName() + ": " + (isDailyLimit(e) ? CREDIT_LINE : msg));
-                    if (e != null && isDailyLimit(e)) {   // v4.7: free-models-per-day 429 -> one tappable credit line, no raw error
+                    String msg = e instanceof SevDown ? SevBrain.START_SEV_MESSAGE
+                            : (e != null ? friendly(e) : "The model sent an empty reply. Try again or pick another model.");
+                    if (BuildConfig.TEST_HOOKS && e != null) Log.i("GSAI-TEST", "error shown for " + e.getClass().getSimpleName() + ": " + (isDailyLimit(e) && !sevFallback ? CREDIT_LINE : msg));
+                    if (e != null && isDailyLimit(e) && !sevFallback) {   // fallback off: keep the old credit line
                         msg = CREDIT_LINE;
                         if (chat == owner) addCreditLine();
                     } else if (chat == owner) addSystem(msg, () -> requestReply(target, extra));
@@ -1858,12 +1938,17 @@ public class MainActivity extends Activity implements Reply.Host {
 
     /** Null when the model can be used now, else what's missing. */
     private String missingKeyFor(String model) {
-        if (LocalLlm.isLocal(model)) return null;
+        if (SevBrain.isSevModel(model) || LocalLlm.isLocal(model)) return null;
         if (NetPolicy.privateMode()) return "Private mode is on: only the on-device model can answer.";
         return prefs.getString("apiKey", "").isEmpty() ? "No API key yet. Tap the gear icon to add one." : null;
     }
 
-    private String missingKeyNow() { return missingKeyFor(resolveModel(prefs.getString("model", DEFAULT_MODEL))); }
+    private String missingKeyNow() {
+        if (prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS)) return null;
+        boolean fb = prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK);
+        if (fb && (!online || NetPolicy.privateMode())) return null;
+        return missingKeyFor(resolveModel(prefs.getString("model", DEFAULT_MODEL)));
+    }
 
     /** Runs the on-device model on this (background) thread, streaming text pieces. */
     private String runLocal(LocalLlm.Spec spec, JSONArray msgs, Net.Stream s, Net.StreamListener l) throws Exception {
@@ -4351,6 +4436,11 @@ public class MainActivity extends Activity implements Reply.Host {
         sys.setMinLines(3);
         sys.setMaxLines(8);
 
+        section(box, "Sev's brain");
+        box.addView(dialogTextSmall("When the free online limit runs out, or you are offline, Great Source can answer with Sev's brain running on this tablet (in Termux run: sh ~/sev/sev-start). The two apps stay separate. Replies are marked “Sev on tablet”."));
+        final CheckBox sevFallbackBox = checkbox(box, "Use Sev's brain when the online limit runs out", prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
+        final CheckBox sevAlwaysBox = checkbox(box, "Always use Sev's brain", prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS));
+
         section(box, "Memory & privacy");
         smallButton(box, "Memory (" + Memory.all(this).size() + ")…", v -> showMemory());
         smallButton(box, Features.PRIVATE_MODE ? "Privacy & Private mode…" : "Privacy…", v -> showPrivacy());
@@ -4468,6 +4558,8 @@ public class MainActivity extends Activity implements Reply.Host {
                             .putString("elevenKey", elKey.getText().toString().trim())
                             .putString("elevenVoice", elVoice.getText().toString().trim())
                             .putBoolean("localThink", localThink.isChecked())
+                            .putBoolean(SevBrain.PREF_FALLBACK, sevFallbackBox.isChecked())
+                            .putBoolean(SevBrain.PREF_ALWAYS, sevAlwaysBox.isChecked())
                             .putBoolean("followups", followups.isChecked())
                             .putBoolean("muiControl", muiCtl.isChecked())
                             .putBoolean("muiManageSecrets", muiSecrets.isChecked())

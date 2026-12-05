@@ -40,7 +40,7 @@ public final class Net {
         c.setConnectTimeout(20000);
         c.setReadTimeout(readTimeoutMs);
         c.setRequestProperty("Connection", "keep-alive");
-        c.setRequestProperty("User-Agent", "GreatSourceAI/1.0.3 (Android; personal)");
+        c.setRequestProperty("User-Agent", "GreatSourceAI/1.0.7 (Android; personal)");
         if (key != null && !key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);
         if (url.contains("openrouter.ai")) {
             c.setRequestProperty("X-Title", "Great Source AI");
@@ -151,7 +151,7 @@ public final class Net {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(20000);
             c.setReadTimeout(300000);
-            c.setRequestProperty("User-Agent", "GreatSourceAI/1.0.3 (Android; personal)");
+            c.setRequestProperty("User-Agent", "GreatSourceAI/1.0.7 (Android; personal)");
             code = c.getResponseCode();
         }
         if (code < 200 || code >= 300) { readAll(c.getErrorStream()); throw new HttpError(code, "download failed"); }

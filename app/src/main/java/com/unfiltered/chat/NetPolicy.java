@@ -61,7 +61,11 @@ public final class NetPolicy {
         if (app == null) return l;
         SharedPreferences p = prefs();
         if (modelDownload) { l.add("huggingface.co + its download CDN (model download in progress)"); }
-        if (privateMode()) return l;
+        if (privateMode()) {
+            l.add("127.0.0.1 (Sev's brain on this tablet)");
+            return l;
+        }
+        l.add("127.0.0.1 (Sev's brain on this tablet)");
         l.add("openrouter.ai");
         for (String k : new String[]{"baseUrl", "imageBaseUrl"}) {
             String h = host(p.getString(k, ""));
@@ -92,6 +96,8 @@ public final class NetPolicy {
     private static String reason(String url, String h, String purpose) {
         if (app == null) return "policy not ready";
         if (h.isEmpty()) return "no host";
+        // v1.0.7: Sev's llama-server is HTTP on this tablet only
+        if (SevBrain.isLoopbackCleartextUrl(url) && ("api".equals(purpose) || "sev".equals(purpose))) return null;
         if (!url.toLowerCase(Locale.US).startsWith("https://")) return "not https";
         if ("model".equals(purpose)) return modelDownload && isHf(h) ? null : "model download host only while downloading";
         if (privateMode()) return "Private mode";

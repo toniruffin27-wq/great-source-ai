@@ -94,13 +94,8 @@ public class CelestialView extends View {
         if (sky == null || skyW != w || skyH != h) {
             skyW = w; skyH = h;
             sunHalo = sunBody = moonHalo = moonBody = moonSweep = null;
-            sky = night
-                    ? new LinearGradient(0, 0, 0, h,
-                        new int[]{Color.rgb(28, 28, 32), Color.rgb(18, 18, 22), Color.rgb(10, 10, 12)},
-                        new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP)
-                    : new LinearGradient(0, 0, 0, h,
-                        new int[]{Color.rgb(126, 200, 240), Color.rgb(196, 230, 248), Color.rgb(255, 240, 214), Color.rgb(250, 214, 160)},
-                        new float[]{0f, 0.35f, 0.72f, 1f}, Shader.TileMode.CLAMP);
+            Theme th = Theme.get(night);
+            sky = new LinearGradient(0, 0, 0, h, th.skyColors, th.skyPositions, Shader.TileMode.CLAMP);
         }
         fill.setShader(sky); fill.setAlpha(255);
         c.drawRect(0, 0, w, h, fill);

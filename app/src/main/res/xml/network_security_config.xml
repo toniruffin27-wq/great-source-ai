@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v4.6: HTTPS only; trust only the system certificate store (no user-added CAs). -->
+<!-- v4.6: HTTPS only; trust only the system certificate store (no user-added CAs).
+     v1.0.7: cleartext permitted only to 127.0.0.1 (Sev's llama-server on this tablet). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
 </network-security-config>

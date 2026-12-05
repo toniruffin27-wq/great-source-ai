@@ -6,8 +6,8 @@ android {
         applicationId 'com.unfiltered.chat'
         minSdk 24
         targetSdk 34
-        versionCode 22
-        versionName '1.0.6'
+        versionCode 23
+        versionName '1.0.7'
         def bake = project.hasProperty('bakeKeys')   // v1.0.5: box env keys are never baked in unless asked for explicitly
         def presetKey = bake ? (System.getenv('OPENROUTER_API_KEY') ?: '') : ''
         def presetCfAcct = bake ? (System.getenv('CF_ACCOUNT_ID') ?: '') : ''
@@ -44,4 +44,8 @@ android {
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
 }

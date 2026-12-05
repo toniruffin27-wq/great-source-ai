@@ -8,7 +8,9 @@ import android.graphics.Color;
  */
 public final class Theme {
     public final boolean night;
-    public final int baseTop, baseBottom, hazeA, hazeB, starA, starB, lineRgb;
+    public final int baseTop, baseMid, baseBottom, hazeA, hazeB, starA, starB, lineRgb;
+    public final int[] skyColors;
+    public final float[] skyPositions;
     public final float geoAlpha, motifAlpha, lockAlpha;
     public final int headerBg, inputBarBg, fieldBg, fieldStroke, fieldText, hint, icon, divider, statusBar;
     public final int sidebarBg, sidebarStroke, pillBg, rowBg, composerBg;
@@ -26,8 +28,11 @@ public final class Theme {
     private Theme(boolean night) {
         this.night = night;
         if (!night) {
-            baseTop = c("#7EC8F0"); baseBottom = c("#FAD6A0");
-            hazeA = Color.argb(50, 255, 255, 255); hazeB = Color.argb(40, 255, 214, 160);
+            // v1.0.7: lock-screen / every-screen sky ends in light peach
+            baseTop = c("#7EC8F0"); baseMid = c("#FFE5D4"); baseBottom = c("#FFD8BE");
+            skyColors = new int[]{c("#7EC8F0"), c("#C4E6F8"), c("#FFE5D4"), c("#FFD8BE")};
+            skyPositions = new float[]{0f, 0.35f, 0.72f, 1f};
+            hazeA = Color.argb(50, 255, 255, 255); hazeB = Color.argb(40, 255, 216, 190);
             starA = Color.rgb(201, 161, 59); starB = Color.rgb(226, 194, 122);
             lineRgb = 0xA8842A; geoAlpha = 0.10f; motifAlpha = 0.11f; lockAlpha = 0.28f;
             headerBg = c("#E6FFFDF8"); inputBarBg = c("#F2FFFDF8"); fieldBg = c("#FFFFFFF8"); fieldStroke = c("#D0D0D0");
@@ -45,8 +50,11 @@ public final class Theme {
             chartPanel = c("#CCFFFDF8"); chartAxis = c("#7A5A12"); chartText = c("#1A1A1A");
             chartSeries = new int[]{c("#C75A0E"), c("#3B2707"), c("#C9A13B"), c("#0E7C7B"), c("#6B3FA0"), c("#2D6A4F")};
         } else {
-            baseTop = c("#1C1C20"); baseBottom = c("#0A0A0C");
-            hazeA = Color.argb(40, 40, 40, 50); hazeB = Color.argb(30, 20, 20, 28);
+            // v1.0.7: night sky keeps a dusky peach stop at the bottom
+            baseTop = c("#1C1C20"); baseMid = c("#2A1C18"); baseBottom = c("#3D2A22");
+            skyColors = new int[]{c("#1C1C20"), c("#181416"), c("#2A1C18"), c("#3D2A22")};
+            skyPositions = new float[]{0f, 0.40f, 0.75f, 1f};
+            hazeA = Color.argb(40, 40, 40, 50); hazeB = Color.argb(36, 80, 50, 40);
             starA = Color.WHITE; starB = Color.rgb(200, 215, 255);
             lineRgb = 0xD4AF37; geoAlpha = 0.06f; motifAlpha = 0.07f; lockAlpha = 0.22f;
             headerBg = c("#E6161618"); inputBarBg = c("#F0101012"); fieldBg = c("#CC2A2A2E"); fieldStroke = c("#3A3A40");
