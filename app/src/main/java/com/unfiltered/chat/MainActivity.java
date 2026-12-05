@@ -229,6 +229,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private int agentSteps = 0;
     private boolean agentCancelled = false;
     static final int REQ_INSTALL = 48;
+    static final int REQ_SOURCEBOTS = 49;   // v1.0.9: named-bot hand-over (for result, so SourceBots can see who called)
 
 
     // ---- v4.4: continuous listening + Open Dialogue ----
@@ -2454,13 +2455,18 @@ public class MainActivity extends Activity implements Reply.Host {
         i.putExtra(BotCommand.EXTRA_SOURCE, BotCommand.SOURCE);
         i.putExtra(BotCommand.EXTRA_START, true);
         i.putExtra(BotCommand.EXTRA_REQUEST_ID, id);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (Build.VERSION.SDK_INT >= 29) i.setIdentifier(id);
         boolean handled = i.resolveActivity(getPackageManager()) != null;
         if (!handled) i = freshSendIntent(text);   // older SourceBots: plain share (it shows its own bot picker)
         keepUnlockedOnce = true;
         try {
-            startActivity(i);
+            if (handled) {
+                // SourceBots 0.7.9 auto-starts only when it can tell the caller is Great Source: started for a result
+                // (no NEW_TASK, so getCallingPackage() works) and, on Android 14+, with the caller identity shared.
+                Bundle opts = null;
+                if (Build.VERSION.SDK_INT >= 34) opts = android.app.ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+                startActivityForResult(i, REQ_SOURCEBOTS, opts);
+            } else startActivity(i);
             if (handled) { reportNote(BotCommand.confirmLine(cmd.botName)); toast("Sending to " + cmd.botName + " in SourceBots"); }
             else reportNote("Your SourceBots is too old to pick \u201C" + cmd.botName + "\u201D by name, so it opened its bot picker instead. Update SourceBots to send to a bot by name.");
         } catch (Exception e) { keepUnlockedOnce = false; reportNote("Couldn't open SourceBots. Update it to the newest version."); }

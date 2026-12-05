@@ -26,7 +26,9 @@ Free models only. MuiAccessibilityService and the API key handling are unchanged
    screen and state.
 
 ## Contract with SourceBots (send to a bot by name)
-Explicit activity intent, package `com.sourcebots.app`, action `com.sourcebots.action.SEND_TO_BOT`, flags NEW_TASK.
+Explicit activity intent, package `com.sourcebots.app`, action `com.sourcebots.action.SEND_TO_BOT`, started with
+`startActivityForResult(i, 49, opts)` (no NEW_TASK, so SourceBots' `getCallingPackage()` returns com.unfiltered.chat);
+on Android 14+ `opts = ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle()`. SourceBots 0.7.9 auto-starts only for an identified caller. The result is ignored.
 | extra | type | value |
 |---|---|---|
 | `bot_name` | String | the name as she said/typed it (e.g. "Robert"); SourceBots matches it (case-insensitive, trimmed) |
