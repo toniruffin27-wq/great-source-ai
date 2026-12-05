@@ -26,6 +26,41 @@ public final class SevBrain {
     public static final String START_SEV_MESSAGE =
             "Sev's brain isn't running on this tablet. In Termux, run: sh ~/sev/sev-start";
 
+    /** v1.0.8: Sev's llama-server is started with -c 2048 (SEV_CTX). Requests must fit it, with room for the reply. */
+    public static final int DEFAULT_N_CTX = 2048;
+    public static final int MAX_TOKENS = 256;
+    public static final String PROPS_URL = "http://127.0.0.1:8081/props";
+
+    /** n_ctx from llama-server's GET /props JSON, or 0 when it is not in there. */
+    public static int parseNCtx(String propsJson) {
+        if (propsJson == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"n_ctx\"\\s*:\\s*(\\d+)").matcher(propsJson);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    // v1.0.8: the one-tap brain pill on the chat screen maps onto the two existing switches.
+    public static final String MODE_AUTO = "auto", MODE_ONLINE = "online", MODE_SEV = "sev";
+
+    /** Always-use-Sev wins; else fallback on = Auto (online with Sev backup); else Online only. */
+    public static String modeOf(boolean always, boolean fallback) {
+        return always ? MODE_SEV : (fallback ? MODE_AUTO : MODE_ONLINE);
+    }
+    public static String nextMode(String mode) {
+        return MODE_AUTO.equals(mode) ? MODE_ONLINE : (MODE_ONLINE.equals(mode) ? MODE_SEV : MODE_AUTO);
+    }
+    /** {always, fallback} switch values for a mode. Online only turns the backup off; Sev only keeps the backup switch as it was. */
+    public static boolean[] switchesFor(String mode, boolean currentFallback) {
+        if (MODE_SEV.equals(mode)) return new boolean[]{true, currentFallback};
+        if (MODE_ONLINE.equals(mode)) return new boolean[]{false, false};
+        return new boolean[]{false, true};
+    }
+    public static String pillLabel(String mode) { return MODE_SEV.equals(mode) ? "Sev only" : (MODE_ONLINE.equals(mode) ? "Online only" : "Auto"); }
+    public static String pillExplain(String mode) {
+        return MODE_SEV.equals(mode) ? "Sev only: every answer comes from Sev's brain on this tablet."
+                : MODE_ONLINE.equals(mode) ? "Online only: the free online model answers; no switch to Sev."
+                : "Auto: the free online model answers, and Sev's brain takes over when the limit runs out or you are offline.";
+    }
+
     public enum Source { ONLINE, SEV, LOCAL, NONE }
 
     public static final class Decision {
@@ -84,7 +119,27 @@ public final class SevBrain {
             boolean afterOnlineFailure, Integer httpCode, String errorMessage,
             boolean sevReachable, boolean localAvailable,
             boolean alreadyTriedSev, boolean alreadyTriedLocal) {
+        return decide(alwaysSev, fallbackOn, offline, privateMode, afterOnlineFailure, httpCode, errorMessage,
+                sevReachable, localAvailable, alreadyTriedSev, alreadyTriedLocal, false);
+    }
+
+    /**
+     * v1.0.8: same as above plus freeRetryDone: the one automatic retry on another free online model has already been
+     * made (or there is none). An HTTP 400 is not a limit, so it only goes to Sev after that retry, and only when the
+     * fallback switch is on. No decision ever answers Source.ONLINE once the online model was already tried.
+     */
+    public static Decision decide(boolean alwaysSev, boolean fallbackOn, boolean offline, boolean privateMode,
+            boolean afterOnlineFailure, Integer httpCode, String errorMessage,
+            boolean sevReachable, boolean localAvailable,
+            boolean alreadyTriedSev, boolean alreadyTriedLocal, boolean freeRetryDone) {
         boolean limit = isOnlineLimit(httpCode, errorMessage, offline);
+        boolean badRequestSpent = afterOnlineFailure && httpCode != null && httpCode == 400 && freeRetryDone;
+
+        // Sev already failed this turn: the on-device engine is the only other brain; after that the caller shows the error.
+        if (alreadyTriedSev && (alwaysSev || fallbackOn || privateMode)) {
+            if (!alreadyTriedLocal && localAvailable) return Decision.of(Source.LOCAL);
+            return Decision.none(START_SEV_MESSAGE);
+        }
 
         boolean useTablet;
         if (alwaysSev) {
@@ -96,7 +151,7 @@ public final class SevBrain {
             useTablet = true;
         } else if (!fallbackOn) {
             useTablet = false;
-        } else if (offline || (afterOnlineFailure && limit)) {
+        } else if (offline || (afterOnlineFailure && (limit || badRequestSpent))) {
             useTablet = true;
         } else {
             useTablet = false;

@@ -524,6 +524,10 @@ public class MainActivity extends Activity implements Reply.Host {
         chatTitle.setPadding(dp(8), 0, dp(8), 0);
         chatTitle.setSingleLine(true);
         pill.addView(chatTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        brainPill = pill(SevBrain.pillLabel(currentBrainMode()), false);
+        brainPill.setOnClickListener(v -> { haptic(v); cycleBrain(); });
+        refreshBrainPill();
+        pill.addView(brainPill, pillParams());
         usagePill = pill("–/50", false);
         usagePill.setContentDescription("Free requests used today");
         usagePill.setOnClickListener(v -> showUsage());
@@ -661,6 +665,7 @@ public class MainActivity extends Activity implements Reply.Host {
         lockView = buildLockView();
         frame.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
+        TapFx.attach(getWindow());   // v1.0.8: pressed state + light haptic on every tap
     }
 
     private LinearLayout buildSidebar() {
@@ -737,6 +742,7 @@ public class MainActivity extends Activity implements Reply.Host {
         PopupMenu pm = new PopupMenu(this, anchor);
         pm.getMenu().add(0, 1, 0, "Attach a photo");
         pm.getMenu().add(0, 2, 1, "Take a photo");
+        pm.getMenu().add(0, 8, 1, "Paste image");
         pm.getMenu().add(0, 5, 2, "Draw a picture (FLUX, 1024×1024)");
         pm.getMenu().add(0, 6, 3, "Picture library");
         pm.getMenu().add(0, 7, 3, "Animated clip from pictures (free)");
@@ -746,6 +752,7 @@ public class MainActivity extends Activity implements Reply.Host {
             switch (item.getItemId()) {
                 case 1: chooseAttachment(); break;
                 case 2: takePhoto(); break;
+                case 8: pasteImage(); break;
                 case 5: onFluxPicture(); break;
                 case 6: showPictureLibrary(); break;
                 case 7: onClipButton(); break;
@@ -864,11 +871,13 @@ public class MainActivity extends Activity implements Reply.Host {
     private ImageButton barButton(int icon, String desc, View.OnClickListener l) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
-        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 12));   // v1.0.8: gold outline
         b.setColorFilter(th.icon);
         b.setContentDescription(desc);
         b.setOnClickListener(l);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(48)));   // v0.5.0: 48dp touch target
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(44), dp(48));
+        blp.leftMargin = dp(3);
+        b.setLayoutParams(blp);   // v0.5.0: 48dp touch target
         return b;
     }
 
@@ -917,6 +926,29 @@ public class MainActivity extends Activity implements Reply.Host {
         if (assistant) g.setStroke(Math.max(1, (int) (1f * dens)), th.asstStroke);
         else g.setStroke(0, ac);
         return g;
+    }
+
+    private TextView brainPill;
+
+    private String currentBrainMode() {
+        return SevBrain.modeOf(prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS), prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
+    }
+
+    private void refreshBrainPill() {
+        if (brainPill == null) return;
+        String mode = currentBrainMode();
+        brainPill.setText(SevBrain.pillLabel(mode));
+        brainPill.setContentDescription("Brain: " + SevBrain.pillExplain(mode) + " Tap to switch.");
+    }
+
+    /** v1.0.8: one tap switches Auto -> Online only -> Sev only; no Save step. The next reply uses it. */
+    private void cycleBrain() {
+        if (busy) { toast("Switch after the current reply finishes"); return; }
+        String next = SevBrain.nextMode(currentBrainMode());
+        boolean[] sw = SevBrain.switchesFor(next, prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
+        prefs.edit().putBoolean(SevBrain.PREF_ALWAYS, sw[0]).putBoolean(SevBrain.PREF_FALLBACK, sw[1]).apply();
+        refreshBrainPill();
+        toast(SevBrain.pillExplain(next));
     }
 
     private void haptic(View v) {
@@ -1234,6 +1266,7 @@ public class MainActivity extends Activity implements Reply.Host {
         meta.addView(badge);
         meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
         meta.addView(metaLink("Share", v -> shareText(Reply.plain(m.text))));
+        meta.addView(metaLink("Send to SourceBots", v -> { haptic(v); sendToSourceBots(Reply.plain(m.text)); }));
         meta.addView(metaLink("Speak", v -> speak(Reply.plain(m.text), null)));
         TextView more = metaLink("Show more", v -> {
             if (expanded.contains(m)) expanded.remove(m); else expanded.add(m);
@@ -1321,7 +1354,11 @@ public class MainActivity extends Activity implements Reply.Host {
     private TextView metaLink(String s, View.OnClickListener l) {
         TextView t = metaText(s);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(dp(10), dp(4), dp(4), dp(4));
+        t.setPadding(dp(9), dp(4), dp(9), dp(4));
+        t.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 10));   // v1.0.8: thin gold outline on actions
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.leftMargin = dp(5);
+        t.setLayoutParams(mlp);
         t.setOnClickListener(l);
         return t;
     }
@@ -1605,14 +1642,18 @@ public class MainActivity extends Activity implements Reply.Host {
         arr.put(new JSONObject().put("role", "system").put("content", full.toString().trim()));
         int lastUser = -1;
         for (int i = 0; i < end && i < chat.messages.size(); i++) if ("user".equals(chat.messages.get(i).role)) lastUser = i;
+        int lastAttach = -1;   // v1.0.8: only the newest picture is sent; older ones become a short note
+        for (int i = startAt; i < end && i < chat.messages.size(); i++) { ChatStore.Message am0 = chat.messages.get(i); if ("user".equals(am0.role) && am0.attach != null) lastAttach = i; }
         for (int i = startAt; i < end && i < chat.messages.size(); i++) {
             ChatStore.Message m = chat.messages.get(i);
             if (!"user".equals(m.role) && !"assistant".equals(m.role)) continue;
             String text = m.text == null ? "" : m.text;
             if (i == lastUser && extra != null) text = text + "\n\n" + extra;
-            if ("user".equals(m.role) && m.attach != null) {
+            if ("user".equals(m.role) && m.attach != null && i != lastAttach) {
+                arr.put(new JSONObject().put("role", "user").put("content", (text.isEmpty() ? "" : text + "\n\n") + "[A picture was attached here earlier.]"));
+            } else if ("user".equals(m.role) && m.attach != null) {
                 JSONArray parts = new JSONArray();
-                parts.put(new JSONObject().put("type", "text").put("text", text.isEmpty() ? "What is in this photo?" : text));
+                parts.put(new JSONObject().put("type", "text").put("text", text.isEmpty() ? Vision.DIAGNOSE_PROMPT : text));
                 String data = attachmentDataUrl(m.attach);
                 if (data != null) parts.put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", data)));
                 arr.put(new JSONObject().put("role", "user").put("content", parts));
@@ -1625,8 +1666,10 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private String attachmentDataUrl(String name) {
         try {
-            Bitmap b = ImageCache.decode(store.mediaFile(name).getAbsolutePath(), 1024);
+            Bitmap b = ImageCache.decode(store.mediaFile(name).getAbsolutePath(), Vision.MAX_SIDE);
             if (b == null) return null;
+            int[] wh = Vision.fit(b.getWidth(), b.getHeight(), Vision.MAX_SIDE);   // v1.0.8: longest side <= 1568 px, JPEG
+            if (wh[0] != b.getWidth() || wh[1] != b.getHeight()) b = Bitmap.createScaledBitmap(b, wh[0], wh[1], true);
             ByteArrayOutputStream bo = new ByteArrayOutputStream();
             b.compress(Bitmap.CompressFormat.JPEG, 85, bo);
             return "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
@@ -1646,8 +1689,15 @@ public class MainActivity extends Activity implements Reply.Host {
         SevDown() { super(SevBrain.START_SEV_MESSAGE); }
     }
 
+    /** v1.0.8: brains already tried on this turn (reset when a new turn starts), so no brain is tried twice and nothing loops. */
+    private final List<String> turnModels = new ArrayList<>();
+    static volatile List<String> visionFree = null;
+    static volatile long visionAt = 0;
+    private static final java.util.Map<String, String> ocrCache = new java.util.HashMap<>();
+
     private void requestReply(final ChatStore.Message target, final String extra, final String forcedModel) {
         if (busy) return;
+        if (forcedModel == null) turnModels.clear();
         final boolean sevAlways = prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS);
         final boolean sevFallback = prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK);
         final boolean localAvail = Features.LOCAL && Models.firstLocal(this, true) != null && LocalLlm.unsupportedReason() == null;
@@ -1677,6 +1727,7 @@ public class MainActivity extends Activity implements Reply.Host {
             }
         }
         final String model = chosen;
+        turnModels.add(model);
         final boolean sev = SevBrain.isSevModel(model);
         final boolean local = !sev && LocalLlm.isLocal(model);
         String missing = missingKeyFor(model);
@@ -1705,10 +1756,12 @@ public class MainActivity extends Activity implements Reply.Host {
         if (end < 0) return;
         final JSONObject body;
         final JSONArray msgs;
+        final String attName = lastAttachName(end);
         try {
             msgs = apiMessages(end, extra, local || sev);
             body = new JSONObject().put("model", sev ? SevBrain.WIRE_MODEL : wireModel).put("messages", msgs).put("stream", true);
             // v4.6 privacy: on OpenRouter only use providers that don't store or train on prompts
+            if (sev) body.put("max_tokens", SevBrain.MAX_TOKENS);   // v1.0.8: leave room in Sev's 2048-token window
             if (!local && !sev && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
                 body.put("provider", new JSONObject().put("data_collection", "deny"));
         } catch (Exception e) { addSystem("Could not build the request: " + errText(e), null); return; }
@@ -1766,9 +1819,13 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (mock != null) full = mock.run(model, s, sink);
                 else if (sev) {
                     if (!SevClient.isReachable()) throw new SevDown();
+                    body.put("messages", prepareForTablet(msgs, attName, true));   // v1.0.8: no image parts, fits n_ctx
                     full = s.run(SevBrain.COMPLETIONS_URL, null, body, sink);
-                } else if (local) full = runLocal(lspec, msgs, s, sink);
-                else full = s.run(endpoint(base), key, body, sink);
+                } else if (local) full = runLocal(lspec, prepareForTablet(msgs, attName, false), s, sink);
+                else {
+                    if (Vision.anyImage(msgs) && onOpenRouter()) prepareOnlinePicture(body, msgs, model, base, attName, am);
+                    full = s.run(endpoint(base), key, body, sink);
+                }
             } catch (Exception e) { err = e; }
             final String f = full; final Exception e = err;
             runOnUiThread(() -> {
@@ -1849,11 +1906,19 @@ public class MainActivity extends Activity implements Reply.Host {
                 } else {
                     Integer errCode = (e instanceof Net.HttpError) ? Integer.valueOf(((Net.HttpError) e).code) : null;
                     String errMsg = e != null ? String.valueOf(e.getMessage()) : null;
-                    boolean afterOnline = !sev && !local;
+                    // v1.0.8: what was already tried on THIS turn (not just what this one request was)
+                    boolean triedOnline = false, triedSev = false, triedLocal = false;
+                    int onlineTries = 0;
+                    for (String tm : turnModels) {
+                        if (SevBrain.isSevModel(tm)) triedSev = true;
+                        else if (LocalLlm.isLocal(tm)) triedLocal = true;
+                        else { triedOnline = true; onlineTries++; }
+                    }
+                    boolean freeRetryDone = onlineTries >= 2 || (!sev && !local && fallbackFor(model) == null);
                     SevBrain.Decision nextBrain = SevBrain.decide(sevAlways, sevFallback,
                             !online || (e instanceof UnknownHostException), NetPolicy.privateMode(),
-                            afterOnline, errCode, errMsg,
-                            !sev, localAvail, sev, local);
+                            triedOnline, errCode, errMsg,
+                            !triedSev, localAvail, triedSev, triedLocal, freeRetryDone);
                     String tabletNext = null;
                     if (!stopped && nextBrain.source == SevBrain.Source.SEV) tabletNext = SevBrain.MODEL_ID;
                     else if (!stopped && nextBrain.source == SevBrain.Source.LOCAL) tabletNext = Models.firstLocal(MainActivity.this, true);
@@ -1883,9 +1948,11 @@ public class MainActivity extends Activity implements Reply.Host {
                             if (chat == owner) renderAssistant(am, true);
                         }
                         store.save(owner);
-                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "error shown for sev fallback: " + nextBrain.message);
-                        if (chat == owner) addSystem(nextBrain.message, () -> requestReply(target, extra));
-                        if (dialogueActive && owner == dialogueChat) { dialogue.aiFailed(); dialogue.addNote(nextBrain.message); dialogueResume(); }
+                        // v1.0.8: when Sev itself answered with an error (not "isn't running"), show that error with Retry
+                        final String shown = (sev && e != null && !(e instanceof SevDown)) ? friendly(e) : nextBrain.message;
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "error shown for sev fallback: " + shown);
+                        if (chat == owner) addSystem(shown, () -> requestReply(target, extra));
+                        if (dialogueActive && owner == dialogueChat) { dialogue.aiFailed(); dialogue.addNote(shown); dialogueResume(); }
                         else if (talkActive && listenOwner == OWNER_TALK) talkListenAgain();
                         if (!local && !sev) refreshUsageAsync();
                         return;
@@ -1934,6 +2001,60 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (!local) refreshUsageAsync();
             });
         }).start();
+    }
+
+    /** v1.0.8: file name of the newest picture attached to a user message before index end, or null. */
+    private String lastAttachName(int end) {
+        String n = null;
+        for (int i = 0; i < end && i < chat.messages.size(); i++) { ChatStore.Message m = chat.messages.get(i); if ("user".equals(m.role) && m.attach != null) n = m.attach; }
+        return n;
+    }
+
+    /** v1.0.8 (worker thread): text read from the attached picture on this tablet (ML Kit), cached per file. */
+    private String ocrOf(String attName) {
+        if (attName == null) return "";
+        synchronized (ocrCache) { String c = ocrCache.get(attName); if (c != null) return c; }
+        String t = "";
+        try { t = Ocr.read(store.mediaFile(attName).getAbsolutePath()); } catch (Throwable ex) { t = ""; }
+        synchronized (ocrCache) { ocrCache.put(attName, t); }
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "ocr chars=" + t.length() + " text=[" + t.replace('\n', '|') + "]");
+        return t;
+    }
+
+    /** v1.0.8 (worker thread): Sev / on-device request: pictures become recognized text; Sev's request is fitted to its context window. */
+    private JSONArray prepareForTablet(JSONArray msgs, String attName, boolean forSev) throws Exception {
+        JSONArray m = msgs;
+        if (Vision.anyImage(m)) {
+            runOnUiThread(() -> toast("Only the text in the picture was read (this brain can't see pictures)"));
+            m = Vision.withOcr(m, ocrOf(attName));
+        }
+        if (forSev) m = SevFit.fit(m, SevClient.contextSize(), SevBrain.MAX_TOKENS);
+        if (BuildConfig.TEST_HOOKS) { try { Log.i("GSAI-TEST", "prepared for tablet: " + m.length() + " msgs, ~" + SevFit.promptTokens(m) + " tokens, last=[" + m.getJSONObject(m.length() - 1).optString("content").replace('\n', '|') + "]"); } catch (Exception ignored) {} }
+        return m;
+    }
+
+    /** v1.0.8 (worker thread): a picture goes online only to a free vision model; else its text is read on the tablet. */
+    private void prepareOnlinePicture(JSONObject body, JSONArray msgs, String model, String base, String attName, final ChatStore.Message am) throws Exception {
+        List<String> vis = freeVisionModels(base);
+        String vm = Vision.resolve(model, vis);
+        if (vm == null) {
+            body.put("messages", Vision.withOcr(msgs, ocrOf(attName)));
+            runOnUiThread(() -> toast("No free vision model available: only the text in the picture was read"));
+        } else if (!vm.equals(model)) {
+            body.put("model", vm);
+            runOnUiThread(() -> { am.model = vm; toast(Vision.switchNote(vm)); });
+        }
+    }
+
+    /** Live list of free OpenRouter models that accept images (ranked), refreshed every 30 minutes. */
+    private List<String> freeVisionModels(String base) {
+        long now = System.currentTimeMillis();
+        if (visionFree != null && now - visionAt < 30 * 60_000L) return visionFree;
+        try {
+            List<String> r = rankFree(Vision.filterFreeVision(Net.json("GET", trimBase(base) + "/models", null, null).getJSONArray("data")));
+            visionFree = r; visionAt = now;
+        } catch (Exception ignored) {}
+        return visionFree;
     }
 
     /** Null when the model can be used now, else what's missing. */
@@ -2146,6 +2267,7 @@ public class MainActivity extends Activity implements Reply.Host {
         String run(String model, Net.Stream s, Net.StreamListener l) throws Exception {
             Thread.sleep(400);
             if (model.contains("/fail")) throw new Net.HttpError(503, "mock provider failure");
+            if (reply.startsWith("MOCK400") && !SevBrain.isSevModel(model)) throw new Net.HttpError(400, "Provider returned error");
             if (reply.startsWith("MOCK429")) throw new Net.HttpError(429, "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day");
             for (int i = 0; i < reply.length() && !s.isCancelled(); i += 12) {
                 l.onDelta(reply.substring(i, Math.min(reply.length(), i + 12)));
@@ -2189,6 +2311,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (x.containsKey("test_pref_bool")) { String[] kv = x.getString("test_pref_bool").split("="); prefs.edit().putBoolean(kv[0], Boolean.parseBoolean(kv[1])).apply(); Log.i("GSAI-TEST", "pref " + kv[0] + "=" + kv[1]); }
         if (x.containsKey("test_pref_str")) { String v = x.getString("test_pref_str"); int k = v.indexOf('='); prefs.edit().putString(v.substring(0, k), v.substring(k + 1)).apply(); Log.i("GSAI-TEST", "pref set " + v.substring(0, k)); }
         if (x.containsKey("test_mock")) { String m = x.getString("test_mock"); testMock = m == null || m.isEmpty() ? null : new Mock(m.replace("\\n", "\n")); Log.i("GSAI-TEST", "mock " + (testMock != null)); }
+        if (x.containsKey("test_attach")) { importImage(Uri.fromFile(new File(x.getString("test_attach")))); Log.i("GSAI-TEST", "attach hook " + x.getString("test_attach")); }
         if (x.containsKey("test_send")) { input.setText(x.getString("test_send")); onSend(); }
         if (x.containsKey("test_gate")) testGate(x.getString("test_gate"));
         if (x.containsKey("test_clip")) testClip(x.getInt("test_clip", 3));
@@ -2262,6 +2385,18 @@ public class MainActivity extends Activity implements Reply.Host {
     private void copy(String s) {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         if (cm != null) { cm.setPrimaryClip(ClipData.newPlainText("Great Source AI", s)); toast("Copied"); }
+    }
+
+    /** v1.0.8: opens SourceBots with the reply text as a draft (she picks the bot and taps SEND there). Only the visible reply is sent. */
+    private void sendToSourceBots(String reply) {
+        String text = SbLink.clean(reply);
+        if (text.isEmpty()) { toast("Nothing to send"); return; }
+        boolean installed;
+        try { getPackageManager().getPackageInfo(SbLink.PACKAGE, 0); installed = true; } catch (Exception e) { installed = false; }
+        if (!installed) { toast(SbLink.NOT_INSTALLED); return; }
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(SbLink.PACKAGE);
+        keepUnlockedOnce = true;
+        try { startActivity(i); } catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open SourceBots. Update it to 0.7.1 or newer."); }
     }
 
     private void shareText(String s) {
@@ -2595,6 +2730,7 @@ public class MainActivity extends Activity implements Reply.Host {
         PopupMenu pm = new PopupMenu(this, input);
         pm.getMenu().add(0, 1, 0, "Choose a photo");
         pm.getMenu().add(0, 2, 1, "Take a photo");
+        pm.getMenu().add(0, 4, 1, "Paste image");
         if (pendingAttach != null) pm.getMenu().add(0, 3, 2, "Remove photo");
         pm.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
@@ -2603,10 +2739,27 @@ public class MainActivity extends Activity implements Reply.Host {
                 startForResult(Intent.createChooser(i, "Choose a photo"), REQ_GALLERY);
             } else if (item.getItemId() == 2) {
                 startForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQ_CAMERA);
+            } else if (item.getItemId() == 4) {
+                pasteImage();
             } else clearAttachment(true);
             return true;
         });
         pm.show();
+    }
+
+    /** v1.0.8: attach a picture (for example a screenshot) from the clipboard. */
+    private void pasteImage() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData cd = cm == null ? null : cm.getPrimaryClip();
+            if (cd != null && cd.getItemCount() > 0) {
+                ClipData.Item it = cd.getItemAt(0);
+                Uri u = it.getUri();
+                boolean img = cd.getDescription() != null && cd.getDescription().hasMimeType("image/*");
+                if (u != null && (img || String.valueOf(getContentResolver().getType(u)).startsWith("image/"))) { importImage(u); return; }
+            }
+        } catch (Exception ignored) {}
+        toast("There's no picture on the clipboard. Copy or screenshot a picture first.");
     }
 
     private void startForResult(Intent i, int req) {
@@ -2625,7 +2778,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 while ((n = is.read(buf)) > 0) { total += n; if (total > 25L * 1024 * 1024) throw new Exception("photo is too large"); bo.write(buf, 0, n); }
                 File tmp = new File(getCacheDir(), "import.tmp");
                 ChatStore.write(tmp, bo.toByteArray());
-                Bitmap b = ImageCache.decode(tmp.getAbsolutePath(), 1600);
+                Bitmap b = ImageCache.decode(tmp.getAbsolutePath(), Vision.MAX_SIDE * 2);
                 tmp.delete();
                 if (b == null) throw new Exception("not a picture");
                 name = saveScaled(b);
@@ -2637,11 +2790,8 @@ public class MainActivity extends Activity implements Reply.Host {
 
     /** Saves a bitmap (max 1600 px) as JPEG in the media folder; returns the file name. */
     private String saveScaled(Bitmap b) throws Exception {
-        int max = Math.max(b.getWidth(), b.getHeight());
-        if (max > 1600) {
-            float s = 1600f / max;
-            b = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * s), Math.round(b.getHeight() * s), true);
-        }
+        int[] wh = Vision.fit(b.getWidth(), b.getHeight(), Vision.MAX_SIDE);   // v1.0.8: 1568 px longest side
+        if (wh[0] != b.getWidth() || wh[1] != b.getHeight()) b = Bitmap.createScaledBitmap(b, wh[0], wh[1], true);
         String name = store.newMediaName(".jpg");
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
         b.compress(Bitmap.CompressFormat.JPEG, 88, bo);
@@ -2708,7 +2858,7 @@ public class MainActivity extends Activity implements Reply.Host {
             ChatStore.Chat c = (chat != null && chat.messages.isEmpty()) ? chat : store.create();
             showChat(c);
             if (sharedText != null) { input.setText(sharedText); input.setSelection(input.getText().length()); }
-            if (sharedImage != null) importImage(sharedImage);
+            if (sharedImage != null) { importImage(sharedImage); if (sharedText == null) { input.setText(Vision.DIAGNOSE_PROMPT); input.setSelection(input.getText().length()); } }
             if (sharedMedia != null) importMedia(sharedMedia);
             sharedText = null; sharedImage = null; sharedMedia = null;
         } else if (ACTION_NEW_CHAT.equals(a)) {
@@ -2828,6 +2978,7 @@ public class MainActivity extends Activity implements Reply.Host {
             }
         });
         d.show();
+        TapFx.attach(d.getWindow());   // v1.0.8: pressed state + haptic tick in dialogs too
         return d;
     }
 
@@ -3170,6 +3321,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         f.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         d.setContentView(f);
+        TapFx.attach(d.getWindow());
         if (d.getWindow() != null) d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
@@ -4579,6 +4731,7 @@ public class MainActivity extends Activity implements Reply.Host {
                             .apply();
                     if (chat != null) { chat.accent = accentHold[0]; store.save(chat); }
                     imagePriceCache = null;
+                    refreshBrainPill();
                     if (sky != null) sky.setAllowMotion(bgAnim.isChecked());
                     if (recreateNeeded) {
                         if (busy || videoRunning) { toast("Theme/text size will apply after the current task — reopen Settings and Save"); return; }
@@ -5593,6 +5746,7 @@ public class MainActivity extends Activity implements Reply.Host {
         clp.bottomMargin = dp(24);
         root.addView(close, clp);
         d.setContentView(root);
+        TapFx.attach(d.getWindow());
         if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
@@ -5705,6 +5859,7 @@ public class MainActivity extends Activity implements Reply.Host {
         clp.bottomMargin = dp(24);
         root.addView(close, clp);
         d.setContentView(root);
+        TapFx.attach(d.getWindow());
         if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }

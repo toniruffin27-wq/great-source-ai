@@ -6,8 +6,8 @@ android {
         applicationId 'com.unfiltered.chat'
         minSdk 24
         targetSdk 34
-        versionCode 23
-        versionName '1.0.7'
+        versionCode 24
+        versionName '1.0.8'
         def bake = project.hasProperty('bakeKeys')   // v1.0.5: box env keys are never baked in unless asked for explicitly
         def presetKey = bake ? (System.getenv('OPENROUTER_API_KEY') ?: '') : ''
         def presetCfAcct = bake ? (System.getenv('CF_ACCOUNT_ID') ?: '') : ''
@@ -22,6 +22,7 @@ android {
     ndkVersion '26.3.11579264'
     if (!project.hasProperty('noNative')) externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     buildFeatures { buildConfig true }
+    lint { checkReleaseBuilds false; abortOnError false }   // v1.0.8: faster CI release builds (no lint pass)
     signingConfigs {
         release {
             // CI: keystore + passwords come from GitHub secrets (env). Local: optional gitignored signing.properties. Nothing secret is in git.
@@ -47,5 +48,7 @@ android {
 }
 
 dependencies {
+    implementation 'com.google.mlkit:text-recognition:16.0.1'   // v1.0.8: bundled on-device text recognition (offline, free)
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }

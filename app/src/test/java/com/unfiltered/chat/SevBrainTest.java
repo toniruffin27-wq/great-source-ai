@@ -151,4 +151,92 @@ public class SevBrainTest {
         assertFalse(SevBrain.isLoopbackCleartextUrl("http://127.0.0.1.evil.com/"));
         assertFalse(SevBrain.isLoopbackCleartextUrl(null));
     }
+
+    // ---- v1.0.8 ----
+    private static Decision decide12(boolean always, boolean fallback, boolean offline, boolean afterFail, Integer code, String msg,
+            boolean sevReach, boolean local, boolean triedSev, boolean triedLocal, boolean freeRetryDone) {
+        return SevBrain.decide(always, fallback, offline, false, afterFail, code, msg, sevReach, local, triedSev, triedLocal, freeRetryDone);
+    }
+
+    @Test public void http400IsNotALimit() {
+        assertFalse(SevBrain.isOnlineLimit(400, "Provider returned error", false));
+    }
+
+    @Test public void http400FirstTimeKeepsTheFreeModelRetry() {
+        Decision d = decide12(false, true, false, true, 400, "Provider returned error", true, false, false, false, false);
+        assertEquals(Source.NONE, d.source);
+        assertNull(d.message);   // caller does the one retry on another free model
+    }
+
+    @Test public void http400AfterFreeRetryGoesToSev() {
+        Decision d = decide12(false, true, false, true, 400, "Provider returned error", true, false, false, false, true);
+        assertEquals(Source.SEV, d.source);
+    }
+
+    @Test public void http400AfterFreeRetryStaysOnlineErrorWhenFallbackOff() {
+        Decision d = decide12(false, false, false, true, 400, "Provider returned error", true, true, false, false, true);
+        assertEquals(Source.NONE, d.source);
+        assertNull(d.message);
+    }
+
+    @Test public void http400BeforeAnyOnlineAttemptIsNeverSev() {
+        // not after an online failure: first request goes online
+        Decision d = decide12(false, true, false, false, 400, null, true, true, false, false, true);
+        assertEquals(Source.ONLINE, d.source);
+    }
+
+    @Test public void sevFailureGoesToLocalWhenOneExists() {
+        Decision d = decide12(false, true, false, true, 400, "x", false, true, true, false, true);
+        assertEquals(Source.LOCAL, d.source);
+    }
+
+    @Test public void sevFailureWithoutLocalNeverReturnsOnline() {
+        Decision d = decide12(false, true, false, true, 500, "exceeds the available context size", true, false, true, false, true);
+        assertNotEquals(Source.ONLINE, d.source);
+        assertEquals(Source.NONE, d.source);
+    }
+
+    @Test public void sevThenLocalBothTriedStops() {
+        Decision d = decide12(true, true, false, true, 500, "x", true, true, true, true, true);
+        assertEquals(Source.NONE, d.source);
+    }
+
+    @Test public void noDecisionLoopsBackOnlineAfterEveryBrainTried() {
+        for (boolean always : new boolean[]{false, true}) for (boolean fb : new boolean[]{false, true})
+            for (boolean sevT : new boolean[]{false, true}) for (boolean locT : new boolean[]{false, true})
+                for (Integer code : new Integer[]{null, 400, 429, 500}) {
+                    Decision d = decide12(always, fb, false, true, code, "x", !sevT, !locT, sevT, locT, true);
+                    assertNotEquals("after an online failure the answer is never ONLINE", Source.ONLINE, d.source);
+                    if (sevT) assertNotEquals(Source.SEV, d.source);
+                    if (locT) assertNotEquals(Source.LOCAL, d.source);
+                }
+    }
+
+    @Test public void parseNCtxReadsLlamaServerProps() {
+        assertEquals(2048, SevBrain.parseNCtx("{\"default_generation_settings\":{\"id\":0,\"n_ctx\":2048,\"speculative\":false}}"));
+        assertEquals(4096, SevBrain.parseNCtx("{\"n_ctx\" : 4096}"));
+        assertEquals(0, SevBrain.parseNCtx("{}"));
+        assertEquals(0, SevBrain.parseNCtx(null));
+    }
+
+    @Test public void brainPillModesMapOntoTheTwoSwitches() {
+        assertEquals(SevBrain.MODE_AUTO, SevBrain.modeOf(false, true));
+        assertEquals(SevBrain.MODE_ONLINE, SevBrain.modeOf(false, false));
+        assertEquals(SevBrain.MODE_SEV, SevBrain.modeOf(true, true));
+        assertEquals(SevBrain.MODE_SEV, SevBrain.modeOf(true, false));
+        assertEquals(SevBrain.MODE_ONLINE, SevBrain.nextMode(SevBrain.MODE_AUTO));
+        assertEquals(SevBrain.MODE_SEV, SevBrain.nextMode(SevBrain.MODE_ONLINE));
+        assertEquals(SevBrain.MODE_AUTO, SevBrain.nextMode(SevBrain.MODE_SEV));
+        boolean[] auto = SevBrain.switchesFor(SevBrain.MODE_AUTO, false);
+        assertFalse(auto[0]); assertTrue(auto[1]);
+        boolean[] online = SevBrain.switchesFor(SevBrain.MODE_ONLINE, true);
+        assertFalse(online[0]); assertFalse(online[1]);
+        boolean[] sev = SevBrain.switchesFor(SevBrain.MODE_SEV, true);
+        assertTrue(sev[0]);
+        // every mode round-trips
+        for (String m : new String[]{SevBrain.MODE_AUTO, SevBrain.MODE_ONLINE, SevBrain.MODE_SEV}) {
+            boolean[] sw = SevBrain.switchesFor(m, true);
+            assertEquals(m, SevBrain.modeOf(sw[0], sw[1]));
+        }
+    }
 }

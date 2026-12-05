@@ -1,7 +1,7 @@
 # Great Source AI v1.0.7 (versionCode 23) — UNTESTED on Kate's Tab S11
 
 Package: com.unfiltered.chat. Built for arm64-v8a only. Same signing cert as earlier official builds
-(SHA-256 74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683). No Grok. No embedded keys.
+(SHA-256 74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683). No embedded keys.
 Paid cloud video stays removed (v1.0.6). Kate installs the APK herself.
 
 ## What is new
@@ -41,4 +41,4 @@ Paid cloud video stays removed (v1.0.6). Kate installs the APK herself.
 The Sev fallback (limit, offline, “always use Sev”, the Termux start message, and the “Sev on tablet”
 label), the new peach background on every screen, and the new icon all still need a try on the Tab S11.
 Sev must be started in Termux for the fallback to answer. The APK itself was checked on the build
-machine (package, version, ABI, cert, no secrets, no Grok) after GitHub Actions signed it.
+machine (package, version, ABI, cert, no secrets) after GitHub Actions signed it.

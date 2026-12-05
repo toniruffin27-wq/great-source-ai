@@ -35,7 +35,7 @@ public final class Theme {
             hazeA = Color.argb(50, 255, 255, 255); hazeB = Color.argb(40, 255, 216, 190);
             starA = Color.rgb(201, 161, 59); starB = Color.rgb(226, 194, 122);
             lineRgb = 0xA8842A; geoAlpha = 0.10f; motifAlpha = 0.11f; lockAlpha = 0.28f;
-            headerBg = c("#E6FFFDF8"); inputBarBg = c("#F2FFFDF8"); fieldBg = c("#FFFFFFF8"); fieldStroke = c("#D0D0D0");
+            headerBg = c("#E6FFFDF8"); inputBarBg = c("#F2FFFDF8"); fieldBg = c("#FFFFFFF8"); fieldStroke = c("#B8902E");
             fieldText = c("#1A1A1A"); hint = c("#6B5838"); icon = c("#3A3A3A"); divider = 0x33A8842A; statusBar = c("#7EC8F0");
             sidebarBg = c("#E8F7FFF2"); sidebarStroke = c("#22000000"); pillBg = c("#F5FFFFFF"); rowBg = c("#B3FFFFFF");
             composerBg = c("#F2FFFFFF");
@@ -57,7 +57,7 @@ public final class Theme {
             hazeA = Color.argb(40, 40, 40, 50); hazeB = Color.argb(36, 80, 50, 40);
             starA = Color.WHITE; starB = Color.rgb(200, 215, 255);
             lineRgb = 0xD4AF37; geoAlpha = 0.06f; motifAlpha = 0.07f; lockAlpha = 0.22f;
-            headerBg = c("#E6161618"); inputBarBg = c("#F0101012"); fieldBg = c("#CC2A2A2E"); fieldStroke = c("#3A3A40");
+            headerBg = c("#E6161618"); inputBarBg = c("#F0101012"); fieldBg = c("#CC2A2A2E"); fieldStroke = c("#C9A24A");
             fieldText = c("#F2F2F2"); hint = c("#9A9A9A"); icon = c("#E8E8E8"); divider = 0x33FFFFFF; statusBar = c("#1C1C20");
             sidebarBg = c("#F0141416"); sidebarStroke = c("#22FFFFFF"); pillBg = c("#CC2A2A2E"); rowBg = c("#99202022");
             composerBg = c("#F0161618");
