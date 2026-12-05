@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Great Source AI</string>
+    <string name="sc_new_short">New chat</string>
+    <string name="sc_new_long">Start a new chat</string>
+    <string name="sc_talk_short">Talk</string>
+    <string name="sc_talk_long">Hands-free Talk mode</string>
+    <string name="sc_dialogue_short">Dialogue</string>
+    <string name="sc_dialogue_long">Open Dialogue (live call)</string>
+    <string name="sc_image_short">Image</string>
+    <string name="sc_image_long">Create an image</string>
+    <string name="widget_quick_label">Great Source · Quick launch</string>
+    <string name="widget_quick_desc">Logo, \"Ask the Great Source\", and buttons for the mic and a new chat.</string>
+    <string name="widget_usage_label">Great Source · Usage</string>
+    <string name="widget_usage_desc">Today\'s free requests against the 50-a-day limit, with a gold progress bar and the reset time (00:00 UTC).</string>
+    <string name="mui_access_desc">Lets MUI, at your request, read what is on the screen and tap or type in other apps, including password or PIN fields after you confirm. Card fields also need a confirm tap. It will ask you before sending, posting, deleting, or installing anything.</string>
+</resources>
+

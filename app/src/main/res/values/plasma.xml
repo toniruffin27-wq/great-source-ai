@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Picture-card plasma chrome, re-implemented to match Sevz 0.1.6's look. -->
+    <color name="plasma_fill">#E60A1220</color>
+    <color name="plasma_fill_deep">#F004060C</color>
+    <color name="plasma_stroke">#B8F0FF</color>
+    <color name="plasma_stroke_soft">#C9B8FF</color>
+    <color name="plasma_glow">#665EC8FF</color>
+    <color name="plasma_glow_outer">#3328A0FF</color>
+    <color name="plasma_text">#F4E4C1</color>
+    <color name="plasma_text_dim">#D9C48A</color>
+    <color name="plasma_danger">#FF8A80</color>
+    <dimen name="plasma_radius">16dp</dimen>
+    <dimen name="plasma_stroke">1.5dp</dimen>
+</resources>

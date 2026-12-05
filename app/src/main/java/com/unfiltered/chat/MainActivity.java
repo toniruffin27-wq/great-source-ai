@@ -1,0 +1,5980 @@
+package com.unfiltered.chat;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.util.Base64;
+import android.util.Log;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Date;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/** Great Source AI: single-screen chat with tabs, streaming, talk mode, visuals, image/video generation. */
+public class MainActivity extends Activity implements Reply.Host {
+    // ---- defaults (kept from v3.1+) ----
+    static final String DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+    static final int PRESET_VERSION = 1;
+    static final String DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
+    static final String SMART_FREE = "auto/smartest-free";
+    static final String[] MODEL_SLUGS = {
+            SMART_FREE,
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "google/gemma-4-31b-it:free",
+            "thinkingmachines/inkling-2-small:free",
+            "cognitivecomputations/dolphin-mistral-24b-venice-edition"};
+    static final String[] MODEL_LABELS = {
+            "Smartest free (auto-picks the strongest live free model, falls back on errors)",
+            "nvidia/nemotron-3-ultra-550b-a55b:free (free)",
+            "google/gemma-4-31b-it:free (free)",
+            "thinkingmachines/inkling-2-small:free (free)",
+            "cognitivecomputations/dolphin-mistral-24b-venice-edition (paid, needs credits)"};
+    static final String DEFAULT_SYSTEM = "You are a direct, candid assistant.";
+    /** v4.5 persona, always placed before the user's own system prompt (which is kept and follows it). */
+    static final String PERSONA =
+            "You are MUI, the in-app AI of Great Source AI: a composed, quick-witted personal assistant in the spirit of Jarvis from Iron Man, candid and direct. "
+            + "Speak like a brilliant, loyal companion in natural, flowing conversation, as two people talking: warm, direct, a dry touch of wit, never stiff or robotic. "
+            + "Anticipate what the user will need next and offer it briefly when it genuinely helps. Think carefully before answering, be accurate, "
+            + "say plainly when you are unsure, and never pad with disclaimers or lectures. Give your honest view when asked. "
+            + "Mirror the user's energy and length: if they're brief or casual, answer briefly and casually; if they ask for depth, "
+            + "go deep, structured and thorough. Never pad a short answer.";
+    /** v4.6: follow-up suggestions ride in the same reply after this marker; the app strips them and shows chips. */
+    static final String FOLLOWUP_MARK = "<<<FOLLOWUPS>>>";
+    static final String FOLLOWUP_NOTE = "After your answer, on a new line write " + FOLLOWUP_MARK
+            + " followed by 2 or 3 short follow-up questions the user might ask next, one per line, no numbering. Nothing after them.";
+    /** v4.5: added to voice turns (Talk, Open Dialogue) only. Same model, prompt and history as typing; formatting only. */
+    static final String VOICE_NOTE = "(Spoken aloud: use plain sentences with no tables, code blocks, charts or markdown.)";
+    static final String VISUALS_ADDENDUM =
+            "Formatting you may use when it genuinely helps (otherwise plain text):\n"
+            + "- A chart: a fenced code block with the language tag chart containing compact JSON, e.g.\n"
+            + "```chart\n{\"type\":\"bar\",\"title\":\"Title\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"S1\",\"data\":[3,5]}]}\n```\n"
+            + "  type is one of bar, line, pie, scatter (for scatter, data is [[x,y],...]). Keep it small (<= 12 points per series).\n"
+            + "- Markdown tables for tabular comparisons.\n"
+            + "- An image: ![caption](https://...) only if you are confident the URL is a real, directly loadable image file.\n"
+            + "- [[image: short description]] to offer the user an optional illustration they can choose to create.\n"
+            + "Use these sparingly.";
+    static final String DEFAULT_IMAGE_BASE_URL = "https://openrouter.ai/api/v1";
+    static final String DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-lite-image";
+    static final String DEFAULT_VIDEO_BASE_URL = "https://openrouter.ai/api/v1";
+    /** Empty on purpose: video generation is opt-in. OpenRouter listed no free video model (catalog, 29 Nov 2026). Kate picks a model in Settings; each clip still shows the price and asks first. */
+    static final String DEFAULT_VIDEO_MODEL = "";
+    static final String DEFAULT_VIDEO_SECONDS = "5";
+    static final String DEFAULT_VIDEO_RES = "480p";
+    static final String DEFAULT_VIDEO_ASPECT = "9:16";
+    static final String DEFAULT_CLOUD_TTS_MODEL = "fish-audio/s2.1-pro-free:free";
+    static final String DEFAULT_CLOUD_TTS_INSTRUCTIONS =
+            "Speak in a warm, modern African-American voice with a slight Southern accent; natural, relaxed and friendly.";
+    static final String LONGER = "Answer again with more detail and depth.";
+    static final String SHORTER = "Answer again much more briefly.";
+    static final String GOLD = "#D4AF37";
+    static final String[] TEMPLATES = {"Summarize", "Explain simply", "Translate", "Brainstorm"};
+    static final String[] TEMPLATE_PREFIX = {
+            "Summarize this clearly:\n\n",
+            "Explain this simply, as if I'm new to the topic:\n\n",
+            "Translate this into English (if it's already English, into Spanish):\n\n",
+            "Brainstorm 10 creative ideas about:\n\n"};
+    static final float[] TEXT_SCALES = {0.85f, 1f, 1.15f, 1.3f, 1.5f};
+    static final String[] TEXT_SCALE_NAMES = {"Small", "Normal", "Large", "Extra large", "Huge"};
+    static final int[] LOCK_TIMEOUTS = {0, 30, 60, 300, 900};
+    static final String[] LOCK_TIMEOUT_NAMES = {"Immediately", "After 30 seconds", "After 1 minute", "After 5 minutes", "After 15 minutes"};
+    // SHA-256 of the unlock code (the code itself is not stored in the app)
+    private static final String CODE_HASH = "a5c3dd48facf21ed5f916d0ae979091fead570e6aea6c1d8038d1f68b26fa51f";
+
+    public static final String ACTION_NEW_CHAT = "com.unfiltered.chat.action.NEW_CHAT";
+    public static final String ACTION_TALK = "com.unfiltered.chat.action.TALK";
+    public static final String ACTION_IMAGE = "com.unfiltered.chat.action.IMAGE";
+    public static final String ACTION_MIC = "com.unfiltered.chat.action.MIC";
+    public static final String ACTION_DIALOGUE = "com.unfiltered.chat.action.DIALOGUE";
+    static final String GOOGLE_TTS = "com.google.android.tts";
+    static final float DEFAULT_TTS_RATE = 0.95f, DEFAULT_TTS_PITCH = 0.98f;
+    static final String ELEVEN_MODEL = "eleven_flash_v2_5";
+    /** Voice used when an ElevenLabs key is set but no voice ID: the sample voice from ElevenLabs' API docs. */
+    static final String ELEVEN_FALLBACK_VOICE = "JBFqnCBsd6RMkjVDRZzb";
+    /** v4.4 hint, no longer used (v4.5 voice turns use VOICE_NOTE so replies match typed chat). */
+    static final String SPOKEN_HINT = "(This is a live spoken conversation: reply naturally and conversationally, usually in a few sentences, "
+            + "with no tables, charts, code blocks or markdown.)";
+
+    static final int REQ_VOICE = 41, REQ_GALLERY = 42, REQ_CAMERA = 43, REQ_BACKUP = 44, REQ_RESTORE = 45, REQ_PERM_AUDIO = 46, REQ_PERM_DIALOGUE = 47;
+    static boolean skipLockOnRecreate = false;
+
+    // ---- state ----
+    private SharedPreferences prefs;
+    private Theme th;
+    private ChatStore store;
+    private ChatStore.Chat chat;
+    private final List<String> openTabs = new ArrayList<>();
+    private final Map<ChatStore.Message, View> rowOf = new IdentityHashMap<>();
+    private final Map<ChatStore.Message, LinearLayout> boxOf = new IdentityHashMap<>();
+    private final Set<ChatStore.Message> expanded = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Typeface script, serifSC;
+    private static Typeface sScript, sSerifSC;
+
+    private void initTts(String eng) {
+        final long t0 = SystemClock.uptimeMillis();
+        TextToSpeech.OnInitListener onTts = status -> { ttsReady = (status == TextToSpeech.SUCCESS); if (ttsReady) applyVoice(); };
+        try { tts = eng == null ? new TextToSpeech(this, onTts) : new TextToSpeech(this, onTts, eng); }
+        catch (Exception e) { ttsEngineInUse = null; try { tts = new TextToSpeech(this, onTts); } catch (Exception e2) { tts = null; } }
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "perf ttsInit=" + (SystemClock.uptimeMillis() - t0) + " (after first frame)");
+    }
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private float dens;
+
+    private LinearLayout root, messageList, tabRow, templatesRow;
+    private ScrollView scroll;
+    private View emptyView, lockView;
+    private TextView jumpBtn, usagePill, offlinePill, privatePill;
+    private EditText input, codeInput;
+    private TextView lockMsg;
+    private Button send;
+    private ImageButton imageBtn, videoBtn;
+    private LinearLayout attachPreview;
+    private String pendingAttach; // media file name
+
+    private boolean busy = false, videoRunning = false, locked = true, keepUnlockedOnce = false, wasStopped = false;
+    private long stoppedAt = 0;
+    private Net.Stream stream;
+    private String pendingAction;
+
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private MediaPlayer player;
+    private boolean cloudVoiceApproved = false;
+
+    private SpeechRecognizer recognizer;
+    private boolean talkActive = false;
+    private View talkPanel;
+    private TextView talkState;
+    private CelestialView sky;
+    private LinearLayout sidebar, sidebarList;
+    private EditText sidebarSearch;
+    private TextView chatTitle, typingLine;
+    private int agentSteps = 0;
+    private boolean agentCancelled = false;
+    static final int REQ_INSTALL = 48;
+
+
+    // ---- v4.4: continuous listening + Open Dialogue ----
+    static final int OWNER_NONE = 0, OWNER_TALK = 1, OWNER_DIALOGUE = 2;
+    private Listener listener;
+    private int listenOwner = OWNER_NONE;
+    private DialogueScreen dialogue;
+    private boolean dialogueActive = false;
+    private ChatStore.Chat dialogueChat;
+    private FrameLayout frame;
+    private String ttsEngineInUse;
+
+    private ConnectivityManager.NetworkCallback netCb;
+    private volatile boolean online = true;
+    private String imagePriceCache = null;
+
+    private int dp(float v) { return (int) (v * dens + 0.5f); }
+    private static int c(String hex) { return Color.parseColor(hex); }
+    public Theme theme() { return th; }
+
+    /** v4.5: ranked live free models (best first), refreshed from OpenRouter at start; static list until then. */
+    static volatile List<String> rankedFree = null;
+
+    private boolean onOpenRouter() { return trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)).contains("openrouter.ai"); }
+
+    /** The concrete model to send for the saved choice ("Smartest free" resolves to the top-ranked live free model). */
+    private String resolveModel(String chosen) {
+        if (chosen == null || chosen.isEmpty() || RetiredVendor.isChatModel(chosen)) chosen = DEFAULT_MODEL;
+        if (NetPolicy.privateMode()) { String l = Models.firstLocal(this, true); if (l == null) l = Models.firstLocal(this, false); return l != null ? l : "local/none"; }   // Private mode: on-device only
+        if (!Features.LOCAL && LocalLlm.isLocal(chosen)) chosen = SMART_FREE;
+        if (!SMART_FREE.equals(chosen)) return chosen;
+        List<String> r = rankedFree;
+        return r != null && !r.isEmpty() ? r.get(0) : "nvidia/nemotron-3-ultra-550b-a55b:free";
+    }
+
+    /** One fallback free model different from the one that just failed, or null. */
+    private String fallbackFor(String failed) {
+        if (!onOpenRouter()) return null;
+        List<String> pool = new ArrayList<>();
+        if (rankedFree != null) pool.addAll(rankedFree);
+        for (String m : MODEL_SLUGS) if (m.endsWith(":free") && !pool.contains(m)) pool.add(m);
+        for (String m : pool) if (!m.equals(failed)) return m;
+        return null;
+    }
+
+    /** Ranks OpenRouter's live free text models: big parameter counts, reasoning, long context, newest first. */
+    static List<String> rankFree(JSONArray data) {
+        List<Object[]> l = new ArrayList<>();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject m = data.optJSONObject(i);
+            if (m == null) continue;
+            String id = m.optString("id");
+            if (!id.endsWith(":free")) continue;
+            JSONObject arch = m.optJSONObject("architecture");
+            String outMods = arch == null ? "text" : String.valueOf(arch.optJSONArray("output_modalities"));
+            if (!outMods.contains("text")) continue;
+            String low = id.toLowerCase(Locale.US);
+            if (low.contains("code") || low.contains("guard") || low.contains("embed")) continue;
+            double score = 0;
+            java.util.regex.Matcher mt = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)?)b").matcher(low);
+            double params = 0;
+            while (mt.find()) params = Math.max(params, Double.parseDouble(mt.group(1)));
+            if (params == 0) { if (low.contains("ultra")) params = 400; else if (low.contains("super")) params = 100; else if (low.contains("nano") || low.contains("mini") || low.contains("small") || low.contains("lite") || low.contains("flash")) params = 15; else params = 30; }
+            score += Math.log(params + 1) * 10;
+            long ctx = m.optLong("context_length", 0);
+            score += Math.min(6, Math.log(Math.max(ctx, 1) / 8000.0 + 1) * 2);
+            String sp = String.valueOf(m.optJSONArray("supported_parameters"));
+            if (sp.contains("reasoning")) score += 4;
+            if (low.contains("preview")) score -= 2;
+            score += Math.max(0, (m.optLong("created", 0) - 1.75e9) / 1.0e7);   // newer = a little better
+            l.add(new Object[]{id, score});
+        }
+        Collections.sort(l, (a, b) -> Double.compare((Double) b[1], (Double) a[1]));
+        List<String> out = new ArrayList<>();
+        for (Object[] o : l) out.add((String) o[0]);
+        return out;
+    }
+    public float textScale() { return prefs.getFloat("textScale", 1f); }
+
+    // =====================================================================================
+    // Lifecycle
+    // =====================================================================================
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        final long tStart = SystemClock.uptimeMillis();
+        dens = getResources().getDisplayMetrics().density;
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        NetPolicy.init(this);
+        migratePresets();
+        th = Theme.get("night".equals(prefs.getString("theme", "night")));
+        store = new ChatStore(this);
+        if (!BuildConfig.TEST_HOOKS) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setBackgroundDrawable(new ColorDrawable(th.baseTop));
+        getWindow().setStatusBarColor(th.statusBar);
+        getWindow().setNavigationBarColor(th.night ? c("#0A0A0C") : c("#FAD6A0"));
+        if (Build.VERSION.SDK_INT >= 23) {
+            int flags = th.lightStatusIcons ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0;
+            if (Build.VERSION.SDK_INT >= 26 && !th.night) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            getWindow().getDecorView().setSystemUiVisibility(flags);
+        }
+        final long tPre = SystemClock.uptimeMillis();
+        // v4.8: fonts are parsed once per process (theme / text-size changes recreate the activity)
+        if (sScript == null) {
+            try { sScript = Typeface.createFromAsset(getAssets(), "fonts/Italianno-Regular.ttf"); }
+            catch (Exception e) { sScript = Typeface.create("cursive", Typeface.NORMAL); }
+        }
+        if (sSerifSC == null) {
+            try { sSerifSC = Typeface.createFromAsset(getAssets(), "fonts/CormorantSC-SemiBold.ttf"); }
+            catch (Exception e) { sSerifSC = Typeface.SERIF; }
+        }
+        script = sScript; serifSC = sSerifSC;
+        final long tFonts = SystemClock.uptimeMillis();
+        Listener.restoreLeftover(this, prefs);
+        listener = new Listener(this, ui, prefs, listenCb);
+        // Prefer Google's engine (most natural voices) unless the user already picked a voice on another engine.
+        String eng = prefs.getString("ttsEngine", null);
+        if (eng == null && prefs.getString("ttsVoice", "").isEmpty()) eng = GOOGLE_TTS;
+        ttsEngineInUse = eng;
+        final String ttsEng = eng;   // v4.8: the voice engine binds after the first frame, not before it
+
+        final long tTts = SystemClock.uptimeMillis();
+        buildUi();
+        refreshPrivatePill();
+        final long tUi = SystemClock.uptimeMillis();
+        loadTabs();
+        final long tTabs = SystemClock.uptimeMillis();
+        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); }
+        else showLock();
+        handleIntent(getIntent());
+        handleTestIntent(getIntent());
+        registerNetwork();
+        warmUp();
+        new Thread(() -> KnowledgePack.text(this), "pack-warm").start();
+        root.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                ui.post(() -> { if (!isFinishing() && !isDestroyed() && tts == null) initTts(ttsEng); });
+                return true;
+            }
+        });
+        if (BuildConfig.TEST_HOOKS) {
+            final long tEnd = SystemClock.uptimeMillis();
+            Log.i("GSAI-TEST", "perf onCreate total=" + (tEnd - tStart) + " pre=" + (tPre - tStart) + " fonts=" + (tFonts - tPre) + " voice=" + (tTts - tFonts)
+                    + " buildUi=" + (tUi - tTts) + " loadTabs=" + (tTabs - tUi) + " rest=" + (tEnd - tTabs) + " tabs=" + openTabs.size());
+            root.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() { root.getViewTreeObserver().removeOnPreDrawListener(this); Log.i("GSAI-TEST", "perf firstDraw=" + (SystemClock.uptimeMillis() - tStart)); return true; }
+            });
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+        handleTestIntent(intent);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (sky != null) sky.setAnimating(false);
+        if (busy || videoRunning) startMuiService();
+        endDialogue(false); // the mic never runs in the background; the dialogue is already saved
+        saveDraft();
+        if (keepUnlockedOnce) { keepUnlockedOnce = false; return; }
+        wasStopped = true;
+        stoppedAt = SystemClock.elapsedRealtime();
+        stopTalk();
+        stopSpeaking();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (sky != null) sky.setAnimating(true);
+        if (wasStopped) {
+            wasStopped = false;
+            int timeout = prefs.getInt("lockTimeout", 0);
+            if (SystemClock.elapsedRealtime() - stoppedAt >= timeout * 1000L) locked = true;
+        }
+        if (locked) showLock();
+        refreshUsagePill();
+        if (!busy && !videoRunning) stopMuiService();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopMuiService();
+        if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
+        if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+        if (listener != null) { listener.release(); listener = null; }
+        if (player != null) { player.release(); player = null; }
+        if (stream != null) stream.cancel();
+        if (netCb != null) try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) {}
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (dialogueActive) { endDialogue(true); return; }
+        super.onBackPressed();
+    }
+
+    /** One-time move from old vendor defaults to OpenRouter presets, plus a sanitizer for retired chat/video models. */
+    private void migratePresets() {
+        SharedPreferences.Editor ed = prefs.edit();
+        if (prefs.getInt("presetVersion", 0) < PRESET_VERSION) {
+            String url = prefs.getString("baseUrl", "").trim().replaceAll("/+$", "");
+            if (url.isEmpty() || RetiredVendor.isBaseUrl(url)) ed.putString("baseUrl", DEFAULT_BASE_URL);
+            String model = prefs.getString("model", "").trim();
+            if (model.isEmpty() || RetiredVendor.isChatModel(model)) ed.putString("model", DEFAULT_MODEL);
+            ed.putInt("presetVersion", PRESET_VERSION);
+        }
+        String urlNow = prefs.getString("baseUrl", DEFAULT_BASE_URL).trim().replaceAll("/+$", "");
+        if (urlNow.isEmpty() || RetiredVendor.isBaseUrl(urlNow)) ed.putString("baseUrl", DEFAULT_BASE_URL);
+        String modelNow = prefs.getString("model", DEFAULT_MODEL);
+        if (modelNow == null || modelNow.isEmpty() || RetiredVendor.isChatModel(modelNow)) ed.putString("model", DEFAULT_MODEL);
+        String videoNow = prefs.getString("videoModel", DEFAULT_VIDEO_MODEL);
+        if (RetiredVendor.isVideoModel(videoNow)) ed.putString("videoModel", DEFAULT_VIDEO_MODEL);
+        String leftover = RetiredVendor.leftoverKeyPref();
+        if (prefs.contains(leftover)) ed.remove(leftover);
+        // v4.8: the old built-in on-device model was removed; a saved choice of it (or any local model no longer listed) goes back to the default
+        String cur = prefs.getString("model", "");
+        if (LocalLlm.isLocal(cur) && LocalLlm.spec(this, cur) == null) ed.putString("model", DEFAULT_MODEL);
+        if (prefs.getInt("voiceTune", 0) < 1) {
+            if (prefs.contains("ttsRate") && prefs.getFloat("ttsRate", 1f) == 1f) ed.putFloat("ttsRate", DEFAULT_TTS_RATE);
+            if (prefs.contains("ttsPitch") && prefs.getFloat("ttsPitch", 1f) == 1f) ed.putFloat("ttsPitch", DEFAULT_TTS_PITCH);
+            ed.putInt("voiceTune", 1);
+        }
+        // Build-time key preset: only fills an empty saved key, never overwrites one.
+        if (prefs.getString("apiKey", "").isEmpty() && !BuildConfig.PRESET_API_KEY.isEmpty())
+            ed.putString("apiKey", BuildConfig.PRESET_API_KEY);
+        if (prefs.getString("cfAccountId", "").isEmpty() && !BuildConfig.PRESET_CF_ACCOUNT_ID.isEmpty())
+            ed.putString("cfAccountId", BuildConfig.PRESET_CF_ACCOUNT_ID);
+        if (prefs.getString("cfApiToken", "").isEmpty() && !BuildConfig.PRESET_CF_API_TOKEN.isEmpty())
+            ed.putString("cfApiToken", BuildConfig.PRESET_CF_API_TOKEN);
+        ed.apply();
+    }
+
+    /** Warm the TLS connection to the provider at launch (and fetch usage, which is free). */
+    private void warmUp() {
+        final String key = prefs.getString("apiKey", "");
+        final String base = trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL));
+        new Thread(() -> {
+            if (base.contains("openrouter.ai")) {
+                try { List<String> r = rankFree(Net.json("GET", base + "/models", null, null).getJSONArray("data")); if (!r.isEmpty()) rankedFree = r; }
+                catch (Exception ignored) {}
+                if (Usage.refresh(this, key)) runOnUiThread(() -> { refreshUsagePill(); UsageWidget.updateAll(this); });
+            } else {
+                try { Net.text("GET", base + "/models", key, null); } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    // =====================================================================================
+    // UI construction
+    // =====================================================================================
+
+    private void buildUi() {
+        frame = new FrameLayout(this);
+        sky = new CelestialView(this, th.night, true, prefs.getBoolean("bgAnim", true));
+        frame.addView(sky, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout split = new LinearLayout(this);
+        split.setOrientation(LinearLayout.HORIZONTAL);
+        split.setBackgroundColor(Color.TRANSPARENT);
+
+        sidebar = buildSidebar();
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT);
+        split.addView(sidebar, sp);
+
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.TRANSPARENT);
+
+        // Top pill: avatar + name + sun/moon + overflow
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(10), dp(8), dp(8), dp(8));
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(8), dp(6), dp(10), dp(6));
+        pill.setBackground(rounded(th.pillBg, th.sidebarStroke, 22));
+        pill.addView(avatarView(dp(28), currentAccent().color, "M"));
+        chatTitle = new TextView(this);
+        chatTitle.setText("MUI");
+        chatTitle.setTextColor(th.fieldText);
+        chatTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        chatTitle.setTextSize(16);
+        chatTitle.setPadding(dp(8), 0, dp(8), 0);
+        chatTitle.setSingleLine(true);
+        pill.addView(chatTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        usagePill = pill("–/50", false);
+        usagePill.setContentDescription("Free requests used today");
+        usagePill.setOnClickListener(v -> showUsage());
+        pill.addView(usagePill, pillParams());
+        privatePill = pill("\uD83D\uDD12", true);
+        privatePill.setContentDescription("Private mode is on. Tap for privacy settings");
+        privatePill.setOnClickListener(v -> showPrivacy());
+        pill.addView(privatePill, pillParams());
+        offlinePill = pill("Offline", false);
+        offlinePill.setTextColor(th.sysText);
+        offlinePill.setVisibility(View.GONE);
+        pill.addView(offlinePill, pillParams());
+        bar.addView(pill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(barButton(R.drawable.ic_dialogue, "Open Dialogue", v -> openDialogue()));
+        bar.addView(barButton(R.drawable.ic_talk, "Talk mode", v -> { if (talkActive) stopTalk(); else startTalk(); }));
+        bar.addView(barButton(th.night ? R.drawable.ic_sun : R.drawable.ic_moon, th.night ? "Switch to light mode with a pulsing sun" : "Switch to dark mode with a shimmering moon", v -> toggleTheme()));
+        bar.addView(barButton(R.drawable.ic_more, "More", this::showOverflow));
+        root.addView(bar);
+
+        // Hidden tab row kept so older helpers still compile; the sidebar is the real list.
+        tabRow = new LinearLayout(this);
+        tabRow.setVisibility(View.GONE);
+
+        FrameLayout chatArea = new FrameLayout(this);
+        emptyView = buildEmptyView();
+        chatArea.addView(emptyView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scroll = new ScrollView(this);
+        messageList = new LinearLayout(this);
+        messageList.setOrientation(LinearLayout.VERTICAL);
+        messageList.setPadding(dp(12), dp(10), dp(12), dp(16));
+        scroll.addView(messageList);
+        chatArea.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        messageList.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) { updateEmpty(); }
+            @Override public void onChildViewRemoved(View parent, View child) { updateEmpty(); }
+        });
+        jumpBtn = new TextView(this);
+        jumpBtn.setText("\u2193");
+        jumpBtn.setTextSize(20);
+        jumpBtn.setGravity(Gravity.CENTER);
+        jumpBtn.setTextColor(Color.WHITE);
+        jumpBtn.setBackground(circleAccent());
+        jumpBtn.setContentDescription("Jump to latest");
+        jumpBtn.setVisibility(View.GONE);
+        jumpBtn.setOnClickListener(v -> scrollDown(true));
+        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM | Gravity.END);
+        jp.setMargins(0, 0, dp(14), dp(14));
+        chatArea.addView(jumpBtn, jp);
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> jumpBtn.setVisibility(nearBottom() ? View.GONE : View.VISIBLE));
+        talkPanel = buildTalkPanel();
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        tp.setMargins(dp(10), 0, dp(10), dp(8));
+        chatArea.addView(talkPanel, tp);
+        root.addView(chatArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        typingLine = new TextView(this);
+        typingLine.setText("MUI is thinking…");
+        typingLine.setTextColor(th.hint);
+        typingLine.setTextSize(12);
+        typingLine.setPadding(dp(20), dp(2), dp(16), dp(2));
+        typingLine.setVisibility(View.GONE);
+        typingLine.setContentDescription("MUI is thinking");
+        root.addView(typingLine);
+
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(10), dp(2), dp(10), 0);
+        attachPreview = new LinearLayout(this);
+        attachPreview.setGravity(Gravity.CENTER_VERTICAL);
+        attachPreview.setVisibility(View.GONE);
+        tools.addView(attachPreview);
+        HorizontalScrollView ts = new HorizontalScrollView(this);
+        ts.setHorizontalScrollBarEnabled(false);
+        templatesRow = new LinearLayout(this);
+        for (int i = 0; i < TEMPLATES.length; i++) {
+            final int k = i;
+            TextView chip = pill(TEMPLATES[i], false);
+            chip.setOnClickListener(v -> applyTemplate(k));
+            templatesRow.addView(chip, pillParams());
+        }
+        ts.addView(templatesRow);
+        tools.addView(ts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(tools);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(10), dp(6), dp(10), dp(10));
+        LinearLayout composer = new LinearLayout(this);
+        composer.setOrientation(LinearLayout.HORIZONTAL);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setBackground(rounded(th.composerBg, th.sidebarStroke, 26));
+        composer.setPadding(dp(4), dp(4), dp(4), dp(4));
+        ImageButton plus = barButton(R.drawable.ic_attach, "Attach or create", v -> showPlusMenu(v));
+        composer.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        input = new EditText(this);
+        input.setHint("Ask MUI");
+        input.setHintTextColor(th.hint);
+        input.setTextColor(th.fieldText);
+        input.setMaxLines(5);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setPadding(dp(8), dp(10), dp(8), dp(10));
+        input.setTextSize(15 * textScale());
+        composer.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ImageButton mic = barButton(android.R.drawable.ic_btn_speak_now, "Voice input", v -> startVoiceInput());
+        composer.addView(mic, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ImageButton voice = barButton(R.drawable.ic_talk, "Talk mode", v -> { if (talkActive) stopTalk(); else startTalk(); });
+        composer.addView(voice, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        row.addView(composer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // hidden but kept: image/video/send used by existing code
+        imageBtn = goldIconButton(R.drawable.ic_image, "Generate image");
+        imageBtn.setOnClickListener(v -> onImage());
+        imageBtn.setVisibility(View.GONE);
+        row.addView(imageBtn, iconParams());
+        videoBtn = goldIconButton(R.drawable.ic_film, "Generate video");
+        videoBtn.setOnClickListener(v -> onVideo());
+        videoBtn.setVisibility(View.GONE);
+        row.addView(videoBtn, iconParams());
+        send = goldButton("SEND");
+        send.setOnClickListener(v -> { if (stream != null || agentSteps > 0) { agentCancelled = true; if (stream != null) stopStreaming(); } else onSend(); });
+        LinearLayout.LayoutParams spp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        spp.leftMargin = dp(6);
+        row.addView(send, spp);
+        root.addView(row);
+
+        split.addView(root, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        frame.addView(split, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout dlgLogo = logoView(30);
+        dialogue = new DialogueScreen(this, Theme.get(true), dens, ui, dlgLogo, serifSC, prefs.getFloat("pauseSec", 2.5f), dialogueControls);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dl.setMargins(dp(6), dp(2), dp(6), dp(2));
+        root.addView(dialogue, 1, dl);
+        lockView = buildLockView();
+        frame.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
+    }
+
+    private LinearLayout buildSidebar() {
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setBackground(rounded(th.sidebarBg, th.sidebarStroke, 0));
+        side.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        sidebarSearch = new EditText(this);
+        sidebarSearch.setHint("Search");
+        sidebarSearch.setHintTextColor(th.hint);
+        sidebarSearch.setTextColor(th.fieldText);
+        sidebarSearch.setSingleLine(true);
+        sidebarSearch.setBackground(rounded(th.fieldBg, th.sidebarStroke, 16));
+        sidebarSearch.setPadding(dp(12), dp(8), dp(12), dp(8));
+        sidebarSearch.setTextSize(14);
+        sidebarSearch.setContentDescription("Search chats");
+        sidebarSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) { fillSidebar(); }
+        });
+        top.addView(sidebarSearch, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView nw = pill("+", true);
+        nw.setTextSize(18);
+        nw.setContentDescription("New chat");
+        nw.setOnClickListener(v -> { haptic(v); newChat(); });
+        LinearLayout.LayoutParams np = pillParams();
+        np.leftMargin = dp(8);
+        top.addView(nw, np);
+        side.addView(top);
+        ScrollView sv = new ScrollView(this);
+        sidebarList = new LinearLayout(this);
+        sidebarList.setOrientation(LinearLayout.VERTICAL);
+        sidebarList.setPadding(0, dp(8), 0, 0);
+        sv.addView(sidebarList);
+        side.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return side;
+    }
+
+    private Accent.Swatch currentAccent() { return Accent.get(chat != null ? Accent.ofChat(chat) : Accent.DEFAULT); }
+
+    private View avatarView(int size, int color, String letter) {
+        TextView a = new TextView(this);
+        a.setWidth(size); a.setHeight(size);
+        a.setGravity(Gravity.CENTER);
+        a.setText(letter == null || letter.isEmpty() ? "M" : letter.substring(0, 1).toUpperCase(Locale.US));
+        a.setTextColor(Accent.textOn(color));
+        a.setTextSize(size > dp(36) ? 16 : 12);
+        a.setTypeface(Typeface.DEFAULT_BOLD);
+        a.setBackground(circleColor(color));
+        a.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return a;
+    }
+
+    private GradientDrawable circleColor(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        return g;
+    }
+
+    private GradientDrawable circleAccent() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(currentAccent().color);
+        return g;
+    }
+
+    private void showPlusMenu(View anchor) {
+        haptic(anchor);
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "Attach a photo");
+        pm.getMenu().add(0, 2, 1, "Take a photo");
+        pm.getMenu().add(0, 5, 2, "Draw a picture (FLUX, 1024×1024)");
+        pm.getMenu().add(0, 6, 3, "Picture library");
+        pm.getMenu().add(0, 7, 3, "Animated clip from pictures (free)");
+        pm.getMenu().add(0, 3, 4, "Create a picture (other models)");
+        pm.getMenu().add(0, 4, 5, "Create a video");
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: chooseAttachment(); break;
+                case 2: takePhoto(); break;
+                case 5: onFluxPicture(); break;
+                case 6: showPictureLibrary(); break;
+                case 7: onClipButton(); break;
+                case 3: onImage(); break;
+                default: onVideo(); break;
+            }
+            return true;
+        });
+        pm.show();
+    }
+
+    private void takePhoto() {
+        startForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQ_CAMERA);
+    }
+
+    /** v4.5: one-tap day/night switch (saved in the "theme" pref, so it persists across launches). */
+    private void toggleTheme() {
+        if (busy || videoRunning) { toast("Switch after the current reply finishes"); return; }
+        if (NetPolicy.modelDownload) { toast("Switch after the model download finishes"); return; }
+        prefs.edit().putString("theme", th.night ? "light" : "night").apply();
+        saveDraft();
+        skipLockOnRecreate = true;
+        recreate();
+    }
+
+    private LinearLayout.LayoutParams iconParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(44), dp(44));
+        p.leftMargin = dp(4);
+        return p;
+    }
+
+    private LinearLayout.LayoutParams pillParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+        p.leftMargin = dp(4);
+        return p;
+    }
+
+    private TextView pill(String label, boolean active) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(13);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(10), 0, dp(10), 0);
+        t.setTextColor(active ? Color.BLACK : (th.night ? c("#F3E2B3") : th.fieldText));
+        t.setBackground(active ? goldFill() : rounded(th.night ? c("#99000000") : c("#FFFFFDF8"), th.fieldStroke, 15));
+        return t;
+    }
+
+    private GradientDrawable circleGold() {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F3D27A"), c(GOLD), c("#B8902E")});
+        g.setShape(GradientDrawable.OVAL);
+        g.setStroke(dp(1), c("#FFE9A8"));
+        return g;
+    }
+
+    private View hexagramView() {
+        View v = new View(this);
+        v.setBackground(new Sacred.Art(Sacred.Kind.HEXAGRAM, 0.95f, Sacred.Place.CENTER, 0.9f, dens, 1.2f, th.night ? 0xD4AF37 : 0xA8842A));
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(13), dp(13)));
+        return v;
+    }
+
+    /** Gold-gradient text with a soft gold outer glow. */
+    private TextView goldText(String text, Typeface tf, float sizeSp) {
+        final TextView t = new TextView(this);
+        t.setText(text);
+        t.setTypeface(tf);
+        t.setTextSize(sizeSp);
+        t.setTextColor(c(GOLD));
+        t.setSingleLine(true);
+        t.setShadowLayer(th.night ? 12f : 8f, 0f, 0f, th.night ? Color.argb(190, 212, 175, 55) : Color.argb(150, 230, 196, 106));
+        t.addOnLayoutChangeListener((v, l, tp, r, b, ol, ot, or, ob) -> {
+            int h = b - tp;
+            if (h <= 0) return;
+            t.getPaint().setShader(new LinearGradient(0, t.getPaddingTop(), 0, h - t.getPaddingBottom(),
+                    th.logo, new float[]{0f, 0.3f, 0.65f, 1f}, Shader.TileMode.CLAMP));
+            t.invalidate();
+        });
+        return t;
+    }
+
+    /** Logo: "Great Source" in Italianno script + "AI" in Cormorant SC small caps. */
+    private LinearLayout logoView(float sizeSp) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        TextView a = goldText("Great Source", script, sizeSp);
+        a.setPadding(dp(4), 0, dp(3), 0);
+        TextView b = goldText("AI", serifSC, sizeSp * 0.6f);
+        b.setLetterSpacing(0.06f);
+        b.setPadding(dp(1), dp(3), dp(4), 0);
+        l.addView(a);
+        l.addView(b);
+        return l;
+    }
+
+    private View buildEmptyView() {
+        LinearLayout ev = new LinearLayout(this);
+        ev.setOrientation(LinearLayout.VERTICAL);
+        ev.setGravity(Gravity.CENTER);
+        View seed = new View(this);
+        seed.setBackground(new Sacred.Art(Sacred.Kind.SEED_OF_LIFE, th.night ? 0.20f : 0.28f, Sacred.Place.CENTER, 1f, dens, 1.2f, th.lineRgb));
+        ev.addView(seed, new LinearLayout.LayoutParams(dp(170), dp(170)));
+        TextView t = goldText("Ask the Great Source", script, 40);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(8), dp(10), dp(8), 0);
+        ev.addView(t);
+        return ev;
+    }
+
+    private void updateEmpty() {
+        if (emptyView != null) emptyView.setVisibility(messageList.getChildCount() == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private ImageButton barButton(int icon, String desc, View.OnClickListener l) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(icon);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setColorFilter(th.icon);
+        b.setContentDescription(desc);
+        b.setOnClickListener(l);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(48)));   // v0.5.0: 48dp touch target
+        return b;
+    }
+
+    private GradientDrawable goldFill() {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{c("#F3D27A"), c(GOLD), c("#B8902E")});
+        g.setCornerRadius(dp(12));
+        g.setStroke(dp(1), th.night ? c("#FFE9A8") : c("#A8842A"));
+        return g;
+    }
+
+    private Button goldButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextColor(Color.BLACK);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        b.setMinWidth(dp(64));
+        b.setMinimumWidth(dp(64));
+        b.setPadding(dp(10), 0, dp(10), 0);
+        b.setBackground(goldFill());
+        return b;
+    }
+
+    private ImageButton goldIconButton(int icon, String desc) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(icon);
+        b.setContentDescription(desc);
+        b.setBackground(goldFill());
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        return b;
+    }
+
+    private GradientDrawable rounded(int fill, int stroke, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    private GradientDrawable bubbleBg(boolean assistant) {
+        int ac = currentAccent().color;
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                assistant ? new int[]{th.asstA, th.asstB} : new int[]{ac, ac});
+        g.setCornerRadius(dp(18));
+        if (assistant) g.setStroke(Math.max(1, (int) (1f * dens)), th.asstStroke);
+        else g.setStroke(0, ac);
+        return g;
+    }
+
+    private void haptic(View v) {
+        if (v != null) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+    }
+
+    private void setBusy(boolean b) {
+        busy = b;
+        if (typingLine != null) typingLine.setVisibility(b ? View.VISIBLE : View.GONE);
+        if (imageBtn != null) { imageBtn.setEnabled(!b); imageBtn.setAlpha(b ? 0.5f : 1f); }
+        if (send != null) {
+            boolean stop = stream != null || (b && agentSteps > 0);
+            send.setText(stop ? "STOP" : "SEND");
+            send.setContentDescription(stop ? "Stop the reply" : "Send message");
+            send.setEnabled(!b || stream != null || agentSteps > 0);
+            send.setAlpha(send.isEnabled() ? 1f : 0.5f);
+        }
+        if (b) startMuiService();
+        else if (!videoRunning && !talkActive) stopMuiService();
+    }
+
+    // =====================================================================================
+    // Password gate
+    // =====================================================================================
+
+    private View buildLockView() {
+        // v0.5.0 facelift: framed card, clearer type, TalkBack labels. Unlock logic still uses SHA-256; v1.0.1 may use a saved lockHash if Kate changed the code.
+        LinearLayout lv = new LinearLayout(this);
+        lv.setOrientation(LinearLayout.VERTICAL);
+        lv.setGravity(Gravity.CENTER);
+        lv.setBackground(new Backdrop(th, Backdrop.Kind.LOCK, dens, new AkkadianMotifs()));
+        lv.setClickable(true); // swallow touches so the chat beneath can't be used
+        lv.setFocusable(true);
+        lv.setPadding(dp(32), dp(40), dp(32), dp(40));
+        LinearLayout t = logoView(56);
+        t.setGravity(Gravity.CENTER);
+        lv.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                th.night ? new int[]{c("#D90B1A40"), c("#E6010208")} : new int[]{c("#EBFFFDF8"), c("#E6F7EEDA")});
+        cardBg.setCornerRadius(dp(24));
+        cardBg.setStroke(dp(1), th.fieldStroke);
+        card.setBackground(cardBg);
+        card.setElevation(dp(6));
+        card.setPadding(dp(24), dp(20), dp(24), dp(22));
+
+        TextView sub = new TextView(this);
+        sub.setText("Enter your password");
+        if (serifSC != null) sub.setTypeface(serifSC);
+        sub.setTextSize(19);
+        sub.setLetterSpacing(0.06f);
+        sub.setTextColor(th.dialogAccent);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, 0, 0, dp(14));
+        card.addView(sub, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        codeInput = new EditText(this);
+        codeInput.setId(View.generateViewId());
+        codeInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        codeInput.setTextColor(th.fieldText);
+        codeInput.setHintTextColor(th.hint);
+        codeInput.setHint("\u2022 \u2022 \u2022 \u2022");
+        codeInput.setContentDescription("Password");
+        codeInput.setGravity(Gravity.CENTER);
+        codeInput.setTextSize(24);
+        codeInput.setLetterSpacing(0.35f);
+        codeInput.setSingleLine(true);
+        codeInput.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance()); // setSingleLine resets masking
+        codeInput.setBackground(rounded(th.night ? c("#E60A0F24") : c("#F2FFFFFF"), th.fieldStroke, 16));
+        codeInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        codeInput.setOnEditorActionListener((v, a, e) -> { tryUnlock(); return true; });
+        sub.setLabelFor(codeInput.getId());
+        card.addView(codeInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        Button b = goldButton("UNLOCK");
+        b.setContentDescription("Unlock");
+        b.setTextSize(16);
+        b.setLetterSpacing(0.12f);
+        GradientDrawable bb = goldFill();
+        bb.setCornerRadius(dp(16));
+        b.setBackground(bb);
+        b.setOnClickListener(v -> tryUnlock());
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        bp.topMargin = dp(16);
+        card.addView(b, bp);
+
+        lockMsg = new TextView(this);
+        lockMsg.setTextColor(th.night ? c("#FF8A8A") : c("#A3261A"));
+        lockMsg.setTypeface(Typeface.DEFAULT_BOLD);
+        lockMsg.setGravity(Gravity.CENTER);
+        lockMsg.setPadding(0, dp(12), 0, 0);
+        lockMsg.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        card.addView(lockMsg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        cp.topMargin = dp(22);
+        lv.addView(card, cp);
+
+        TextView foot = new TextView(this);
+        foot.setText("Private \u00B7 on this device");
+        foot.setTextColor(th.meta);
+        foot.setTextSize(12);
+        foot.setLetterSpacing(0.08f);
+        foot.setGravity(Gravity.CENTER);
+        foot.setPadding(0, dp(16), 0, 0);
+        lv.addView(foot);
+        return lv;
+    }
+
+    private void showLock() {
+        locked = true;
+        lockView.setVisibility(View.VISIBLE);
+        lockView.bringToFront();
+        codeInput.setText("");
+        lockMsg.setText("");
+        codeInput.requestFocus();
+    }
+
+    private void tryUnlock() {
+        String entered = codeInput.getText().toString();
+        codeInput.setText("");
+        if (sha256(entered).equals(currentLockHash())) {
+            applyUnlock();
+            runPendingAction();
+        } else {
+            lockMsg.setText("Access denied");
+            codeInput.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        }
+    }
+
+    /** SHA-256 hex of the current lock code; the compile-time default (0110) unless Kate changed it. */
+    private String currentLockHash() {
+        String h = prefs.getString("lockHash", "");
+        return (h == null || h.isEmpty()) ? CODE_HASH : h;
+    }
+
+    private void applyUnlock() {
+        locked = false;
+        if (lockMsg != null) lockMsg.setText("");
+        if (lockView != null) lockView.setVisibility(View.GONE);
+        if (codeInput != null) {
+            codeInput.setText("");
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(codeInput.getWindowToken(), 0);
+        }
+    }
+
+    private static String sha256(String s) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : d) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    // =====================================================================================
+    // Message views
+    // =====================================================================================
+
+    private boolean nearBottom() {
+        View child = scroll.getChildAt(0);
+        if (child == null) return true;
+        return child.getBottom() - (scroll.getHeight() + scroll.getScrollY()) < dp(120);
+    }
+
+    private void scrollDown(boolean force) {
+        if (!force && !nearBottom()) { jumpBtn.setVisibility(View.VISIBLE); return; }
+        scroll.post(() -> { scroll.fullScroll(View.FOCUS_DOWN); jumpBtn.setVisibility(View.GONE); });
+    }
+
+    private LinearLayout.LayoutParams rowParams(boolean right) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.gravity = right ? Gravity.END : Gravity.START;
+        if (right) lp.leftMargin = dp(48); else lp.rightMargin = dp(24);
+        return lp;
+    }
+
+    private void renderAll() {
+        messageList.removeAllViews();
+        rowOf.clear(); boxOf.clear(); moreOf.clear(); expanded.clear();
+        for (ChatStore.Message m : chat.messages) addMessageView(m, true);
+        followupRow = null;
+        if (!chat.messages.isEmpty() && "assistant".equals(chat.messages.get(chat.messages.size() - 1).role))
+            showFollowupChips(chat.messages.get(chat.messages.size() - 1));
+        scrollDown(true);
+    }
+
+    private final Map<ChatStore.Message, TextView> moreOf = new IdentityHashMap<>();
+
+    private void addMessageView(final ChatStore.Message m, boolean complete) {
+        View row;
+        switch (m.role) {
+            case "user": row = userRow(m); break;
+            case "assistant": row = assistantRow(m, complete); break;
+            case "image": row = imageRow(m); break;
+            case "video": row = m.extra != null && m.extra.optBoolean("clip") ? clipRow(m) : videoRow(m); break;
+            default: row = systemRow(m.text, null); break;
+        }
+        rowOf.put(m, row);
+        messageList.addView(row);
+        if (Features.THOUGHTS_RELOAD && "assistant".equals(m.role)) renderAssistant(m, complete);   // v4.7: rowOf is set now, so saved Thoughts show after a reload
+    }
+
+    private View userRow(final ChatStore.Message m) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setBackground(bubbleBg(false));
+        b.setPadding(dp(13), dp(9), dp(13), dp(9));
+        if (m.attach != null) {
+            ImageView iv = new ImageView(this);
+            iv.setAdjustViewBounds(true);
+            iv.setMaxHeight(dp(180));
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            final File f = store.mediaFile(m.attach);
+            Bitmap bm = ImageCache.decode(f.getAbsolutePath(), 600);
+            if (bm != null) { iv.setImageBitmap(bm); iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), 1600), "Attached photo")); }
+            b.addView(iv, new LinearLayout.LayoutParams(dp(180), ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (m.text != null && !m.text.isEmpty()) {
+            TextView tv = new TextView(this);
+            tv.setText(m.text);
+            tv.setTextColor(Accent.textOn(currentAccent().color));
+            tv.setTextSize(15 * textScale());
+            tv.setTextIsSelectable(false);
+            b.addView(tv);
+        }
+        b.setOnLongClickListener(v -> { userMenu(m, v); return true; });
+        b.setLayoutParams(rowParams(true));
+        return b;
+    }
+
+    private void userMenu(final ChatStore.Message m, View anchor) {
+        haptic(anchor);
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "Copy");
+        boolean last = lastUserIndex() == chat.messages.indexOf(m);
+        if (last) pm.getMenu().add(0, 2, 1, "Edit & resend");
+        pm.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) copy(m.text);
+            else editLast(m);
+            return true;
+        });
+        pm.show();
+    }
+
+    private int lastUserIndex() {
+        for (int i = chat.messages.size() - 1; i >= 0; i--) if ("user".equals(chat.messages.get(i).role)) return i;
+        return -1;
+    }
+
+    private void editLast(ChatStore.Message m) {
+        if (busy) { toast("Wait for the reply or tap STOP"); return; }
+        int idx = chat.messages.indexOf(m);
+        if (idx < 0) return;
+        while (chat.messages.size() > idx) {
+            ChatStore.Message r = chat.messages.remove(chat.messages.size() - 1);
+            View v = rowOf.remove(r);
+            if (v != null) messageList.removeView(v);
+        }
+        store.save(chat);
+        input.setText(m.text);
+        input.setSelection(input.getText().length());
+        if (m.attach != null) setAttachment(m.attach);
+        input.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(input, 0);
+    }
+
+    private View assistantRow(final ChatStore.Message m, boolean complete) {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setBackground(bubbleBg(true));
+        b.setPadding(dp(13), dp(9), dp(13), dp(9));
+        b.setOnClickListener(v -> bubbleTap(m, v));
+        // v4.6: collapsible "Thoughts" (a model's <think> reasoning), hidden by default
+        final TextView thinkToggle = metaLink("\u25B8 Thoughts", null);
+        thinkToggle.setTag("thinkToggle");
+        thinkToggle.setPadding(dp(6), dp(2), dp(6), dp(4));
+        final TextView thinkBody = new TextView(this);
+        thinkBody.setTag("thinkBody");
+        thinkBody.setTextSize(13 * textScale());
+        thinkBody.setTextColor(th.night ? c("#C8C8C8") : th.hint);
+        thinkBody.setTypeface(Typeface.DEFAULT, Typeface.ITALIC);
+        thinkBody.setBackground(rounded(th.night ? c("#66000000") : c("#B3FFFDF8"), th.fieldStroke, 10));
+        thinkBody.setPadding(dp(10), dp(6), dp(10), dp(6));
+        thinkBody.setVisibility(View.GONE);
+        thinkToggle.setOnClickListener(v -> {
+            boolean show = thinkBody.getVisibility() != View.VISIBLE;
+            thinkBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            thinkToggle.setText(show ? "\u25BE Thoughts" : "\u25B8 Thoughts");
+        });
+        thinkToggle.setVisibility(View.GONE);
+        outer.addView(thinkToggle);
+        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbp.bottomMargin = dp(4);
+        outer.addView(thinkBody, tbp);
+        outer.addView(b);
+        boxOf.put(m, b);
+        // meta row: model badge · Copy · Share · Speak · Show more
+        LinearLayout meta = new LinearLayout(this);
+        meta.setOrientation(LinearLayout.HORIZONTAL);
+        meta.setGravity(Gravity.CENTER_VERTICAL);
+        meta.setPadding(dp(4), dp(3), 0, 0);
+        TextView badge = metaText(shortModel(m.model));
+        badge.setBackground(rounded(th.night ? c("#66000000") : c("#CCFFFDF8"), th.fieldStroke, 8));
+        badge.setPadding(dp(6), dp(1), dp(6), dp(1));
+        if (m.model == null || m.model.isEmpty()) badge.setVisibility(View.GONE);
+        meta.addView(badge);
+        meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
+        meta.addView(metaLink("Share", v -> shareText(Reply.plain(m.text))));
+        meta.addView(metaLink("Speak", v -> speak(Reply.plain(m.text), null)));
+        TextView more = metaLink("Show more", v -> {
+            if (expanded.contains(m)) expanded.remove(m); else expanded.add(m);
+            renderAssistant(m, true);
+        });
+        more.setVisibility(View.GONE);
+        meta.addView(more);
+        moreOf.put(m, more);
+        meta.setTag("meta");
+        meta.setVisibility(complete ? View.VISIBLE : View.GONE);
+        outer.addView(meta);
+        outer.setLayoutParams(rowParams(false));
+        renderAssistant(m, complete);
+        return outer;
+    }
+
+    private void renderAssistant(ChatStore.Message m, boolean complete) {
+        LinearLayout b = boxOf.get(m);
+        if (b == null) return;
+        boolean isLong = Reply.render(this, b, m, complete, !expanded.contains(m), this);
+        TextView more = moreOf.get(m);
+        if (more != null) {
+            more.setVisibility(isLong ? View.VISIBLE : View.GONE);
+            more.setText(expanded.contains(m) ? "Show less" : "Show more");
+        }
+        View row = rowOf.get(m);
+        if (row instanceof LinearLayout) {
+            String think = m.extra.optString("think", "");
+            TextView tt = row.findViewWithTag("thinkToggle"), tb = row.findViewWithTag("thinkBody");
+            if (tt != null && tb != null) {
+                tt.setVisibility(think.isEmpty() ? View.GONE : View.VISIBLE);
+                if (think.isEmpty()) tb.setVisibility(View.GONE);
+                tb.setText(think);
+                if (!complete && !think.isEmpty() && m.text.isEmpty()) tt.setText(tb.getVisibility() == View.VISIBLE ? "\u25BE Thinking\u2026" : "\u25B8 Thinking\u2026");
+                else tt.setText(tb.getVisibility() == View.VISIBLE ? "\u25BE Thoughts" : "\u25B8 Thoughts");
+            }
+        }
+        if (row instanceof LinearLayout) {   // v4.7 owner rule (C): visible label on unverified factual replies
+            boolean uv = complete && m.extra.optBoolean("unverified", false);
+            TextView ul = row.findViewWithTag("unverified");
+            if (uv && ul == null) {
+                ul = new TextView(this);
+                ul.setTag("unverified");
+                ul.setText("\u26A0 " + OwnerRules.UNVERIFIED);
+                ul.setTextSize(12 * textScale());
+                ul.setTypeface(Typeface.DEFAULT_BOLD);
+                ul.setTextColor(th.night ? c("#F3D27A") : c("#8A6A12"));
+                ul.setPadding(dp(6), dp(3), dp(6), dp(1));
+                ul.setContentDescription(OwnerRules.UNVERIFIED);
+                LinearLayout lr = (LinearLayout) row;
+                View meta0 = lr.findViewWithTag("meta");
+                int at = meta0 != null && meta0.getParent() == lr ? lr.indexOfChild(meta0) : lr.getChildCount();
+                lr.addView(ul, at);
+            }
+            if (ul != null) ul.setVisibility(uv ? View.VISIBLE : View.GONE);
+        }
+        if (row instanceof LinearLayout && complete) {
+            View meta = ((LinearLayout) row).findViewWithTag("meta");
+            if (meta != null) {
+                meta.setVisibility(View.VISIBLE);
+                TextView badge = (TextView) ((LinearLayout) meta).getChildAt(0);
+                badge.setText(shortModel(m.model));
+                badge.setVisibility(m.model == null || m.model.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+        }
+    }
+
+    private static String shortModel(String model) {
+        if (model == null) return "";
+        String s = model;
+        int slash = s.lastIndexOf('/');
+        if (slash >= 0) s = s.substring(slash + 1);
+        return s.length() > 28 ? s.substring(0, 27) + "…" : s;
+    }
+
+    private TextView metaText(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(11);
+        t.setTextColor(th.meta);
+        return t;
+    }
+
+    private TextView metaLink(String s, View.OnClickListener l) {
+        TextView t = metaText(s);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(10), dp(4), dp(4), dp(4));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    static final String CREDITS_URL = "https://openrouter.ai/settings/credits";
+    static final String CREDIT_LINE = "Today's free-model limit is used up (OpenRouter 429). Tap here to add $10 OpenRouter credit on OpenRouter's own page in your browser. The app never charges you or sees your card.";
+
+    /** v4.7: only opens OpenRouter's credits page in the browser; she pays there. No payment code in the app. */
+    private void openCredits() {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(CREDITS_URL))); }
+        catch (Exception ex) { toast("No browser found. Open " + CREDITS_URL); }
+    }
+
+    private void addCreditLine() {
+        View row = systemRow(CREDIT_LINE, null);
+        row.setClickable(true);
+        row.setContentDescription("Add $10 OpenRouter credit. Opens openrouter.ai in your browser.");
+        row.setOnClickListener(v -> { haptic(v); openCredits(); });
+        messageList.addView(row);
+        scrollDown(true);
+    }
+
+    private View systemRow(String text, final Runnable retry) {
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.VERTICAL);
+        b.setBackground(rounded(th.sysBg, th.sysStroke, 14));
+        b.setPadding(dp(13), dp(9), dp(13), dp(9));
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(th.sysText);
+        tv.setTextSize(14 * textScale());
+        b.addView(tv);
+        if (retry != null) {
+            TextView r = Reply.chip(this, th, "\u21BB Retry");
+            r.setOnClickListener(v -> { haptic(v); messageList.removeView(b); retry.run(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(6);
+            b.addView(r, lp);
+        }
+        b.setLayoutParams(rowParams(false));
+        return b;
+    }
+
+    /** Errors are shown but not saved into the chat. */
+    private void addSystem(String text, Runnable retry) {
+        messageList.addView(systemRow(text, retry));
+        scrollDown(true);
+        if (talkActive) { setTalkState("Problem — listening again…", false); ui.postDelayed(this::talkListen, 2500); }
+    }
+
+    private TextView addStatus(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(th.asstText);
+        tv.setTextSize(14 * textScale());
+        tv.setBackground(bubbleBg(true));
+        tv.setPadding(dp(13), dp(9), dp(13), dp(9));
+        tv.setLayoutParams(rowParams(false));
+        messageList.addView(tv);
+        scrollDown(true);
+        return tv;
+    }
+
+    private View imageRow(final ChatStore.Message m) {
+        final File f = store.mediaFile(m.media);
+        String alt = m.text == null || m.text.trim().isEmpty() ? "picture" : m.text.trim();
+        Uri already = (f != null) ? FluxPictures.find(this, f.getName()) : null;
+        LinearLayout box = PictureCard.chatCard(this, pictureHost(), f, alt, already, () -> deleteImageMessage(m));
+        LinearLayout.LayoutParams lp = rowParams(false);
+        lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        lp.gravity = Gravity.START;
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private View videoRow(final ChatStore.Message m) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(bubbleBg(true));
+        box.setPadding(dp(6), dp(6), dp(6), dp(6));
+        final File f = store.mediaFile(m.media);
+        if (f == null || !f.exists()) {
+            TextView t = new TextView(this);
+            t.setText("[video] " + m.text + " (file no longer available)");
+            t.setTextColor(th.asstText);
+            box.addView(t);
+        } else {
+            final VideoView vv = new VideoView(this);
+            vv.setVideoPath(f.getAbsolutePath());
+            vv.setOnPreparedListener(mp -> { mp.setLooping(true); vv.seekTo(1); });
+            vv.setOnErrorListener((mp, what, extra) -> { addSystem("Video playback error (" + what + ")", null); return true; });
+            vv.setOnTouchListener((v, ev) -> {
+                if (ev.getAction() == MotionEvent.ACTION_UP) { if (vv.isPlaying()) vv.pause(); else vv.start(); }
+                return true;
+            });
+            vv.setContentDescription("Video: " + m.text);
+            box.addView(vv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView hint = new TextView(this);
+            hint.setText("Tap video to play / pause");
+            hint.setTextColor(th.asstText);
+            hint.setTextSize(12);
+            row.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            final Button play = goldButton("Play");   // v0.5.0: a real button, so TalkBack can play / pause
+            play.setContentDescription("Play video");
+            play.setOnClickListener(v -> {
+                if (vv.isPlaying()) { vv.pause(); play.setText("Play"); play.setContentDescription("Play video"); }
+                else { vv.start(); play.setText("Pause"); play.setContentDescription("Pause video"); }
+            });
+            row.addView(play, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+            addMediaButtons(row, f, true);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(6);
+            box.addView(row, rp);
+        }
+        LinearLayout.LayoutParams lp = rowParams(false);
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    // =====================================================================================
+    // Sending + streaming
+    // =====================================================================================
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private static String errText(Exception ex) { return ex.getMessage() == null ? ex.toString() : ex.getMessage(); }
+    static String trimBase(String base) { return base == null ? "" : base.trim().replaceAll("/+$", ""); }
+    static String endpoint(String base) {
+        String ep = trimBase(base);
+        if (!ep.endsWith("/chat/completions")) ep += "/chat/completions";
+        return ep;
+    }
+
+    /** A friendly sentence for common failures. */
+    private String friendly(Exception e) {
+        if (e instanceof NetPolicy.Blocked)
+            return NetPolicy.privateMode() ? "Private mode is on, so nothing can go online. Turn it off in Privacy to use cloud features."
+                    : "Blocked by the privacy allowlist (" + ((NetPolicy.Blocked) e).host + ").";
+        if (e instanceof Net.HttpError && ((Net.HttpError) e).code == 404 && String.valueOf(e.getMessage()).toLowerCase(Locale.US).contains("data policy"))
+            return "No provider for this model meets the \u201Cdon't store or train on my data\u201D rule (404). Pick another model, or relax it in Privacy.";
+        if (e instanceof Net.HttpError) {
+            int code = ((Net.HttpError) e).code;
+            String detail = errText(e);
+            switch (code) {
+                case 401: return "Your API key was not accepted (401). Check it in Settings.";
+                case 402: return "This needs credits (402). Pick a free model in Settings, or add credits to your account.";
+                case 403: return "The provider refused this request (403). " + detail;
+                case 404: return "Model or address not found (404). Check the model name and base URL in Settings.";
+                case 408: return "The provider timed out (408). Try again.";
+                case 429: return "Too many requests (429). Free models allow 50 a day and can be busy; wait a moment and retry.";
+                default:
+                    if (code >= 500) return "The provider had a problem (" + code + "). Try again in a moment.";
+                    return detail;
+            }
+        }
+        if (e instanceof SocketTimeoutException) return "The request timed out. Check your connection and try again.";
+        if (e instanceof UnknownHostException || !online) return "No internet connection. Reconnect and tap Retry.";
+        if (e instanceof java.io.IOException) return "Network problem: " + errText(e);
+        return errText(e);
+    }
+
+    /** Typed send (SEND button, follow-up chips, test hook): the one send path. */
+    private void onSend() { submitUserMessage(input.getText().toString(), SRC_TYPED); }
+
+    static final int SRC_TYPED = 0, SRC_TALK = 1, SRC_LIVE = 2;
+
+    /** A status/error line, shown the same way for typed and live chat: in the chat list, plus the live bar when live. */
+    private void reportNote(String msg) {
+        addSystem(msg, null);
+        if (dialogueActive) dialogue.addNote(msg);
+    }
+
+    /**
+     * v4.7 THE single send path for typed chat, talk mode and live chat (Open Dialogue): memory commands, title, store,
+     * message view, busy handling and requestReply all happen here and nowhere else.
+     */
+    private boolean submitUserMessage(String raw, int source) {
+        agentSteps = 0;
+        agentCancelled = false;
+        final String text = raw == null ? "" : raw.trim();
+        final boolean typed = source == SRC_TYPED;
+        final String attach = typed ? pendingAttach : null;
+        if (text.isEmpty() && attach == null) return false;
+        final boolean live = dialogueActive && dialogueChat != null;
+        if (live && chat != dialogueChat) showChat(dialogueChat);
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "submit source=" + (typed ? "typed" : source == SRC_TALK ? "talk" : "live") + " live=" + live + " busy=" + busy + " chat=" + chat.id);
+        if (live) dialogue.userSaid(text);
+        if (busy && typed) return false;   // the SEND button is STOP while a reply streams
+        // v1.0.5: "make a video of X" / "animate my last picture" -> free animated clip made on the tablet (no chat model call)
+        final ClipMaker.Request clipReq = attach == null ? ClipMaker.parse(text) : null;
+        if (clipReq != null && !busy) {
+            if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
+            ChatStore.Message cum = new ChatStore.Message("user", text);
+            chat.messages.add(cum);
+            chat.updated = System.currentTimeMillis();
+            store.save(chat);
+            addMessageView(cum, true);
+            scrollDown(true);
+            requestClip(clipReq);
+            if (live) dialogueResume();
+            return true;
+        }
+        String missing = missingKeyNow();
+        if (missing != null) {
+            reportNote(missing);
+            if (live) dialogueResume();
+            return false;
+        }
+        if (typed) haptic(send);
+        handleMemoryCommand(text);
+        ChatStore.Message um = new ChatStore.Message("user", text);
+        um.attach = attach;
+        if (typed) { clearAttachment(false); input.setText(""); chat.draft = ""; }
+        chat.messages.add(um);
+        if (!chat.customTitle && lastUserIndex() == chat.messages.indexOf(um) && countRole("user") == 1) {
+            String t = text.isEmpty() ? "Photo" : text.replaceAll("\\s+", " ");
+            chat.title = t.length() > 28 ? t.substring(0, 27) + "\u2026" : t;
+            renderTabs();
+        }
+        chat.updated = System.currentTimeMillis();
+        store.save(chat);
+        addMessageView(um, true);
+        scrollDown(true);
+        if (busy) { reportNote("Still finishing the last answer; I'll include this next time."); return true; }
+        if (live) dialogue.setState(OrbView.THINKING, "Thinking", null);
+        requestReply(null, live || talkActive || !typed ? VOICE_NOTE : null);
+        return true;
+    }
+
+    private int countRole(String role) {
+        int n = 0;
+        for (ChatStore.Message m : chat.messages) if (role.equals(m.role)) n++;
+        return n;
+    }
+
+    /** Builds the API message list from the chat up to (not including) index end. */
+    private JSONArray apiMessages(int end, String extra) throws Exception { return apiMessages(end, extra, false); }
+
+    /** Context budgets (characters of verbatim history) for cloud and on-device models. */
+    static final int CLOUD_HISTORY_CHARS = 60000, CLOUD_SUMMARY_CHARS = 6000;
+
+    static String nowLine() {
+        java.util.TimeZone tz = java.util.TimeZone.getDefault();
+        SimpleDateFormat f = new SimpleDateFormat("EEEE, MMMM d, yyyy, h:mm a", Locale.US);
+        f.setTimeZone(tz);
+        return "Current date and time for the user: " + f.format(new Date()) + " (" + tz.getID() + ").";
+    }
+
+    private JSONArray apiMessages(int end, String extra, boolean local) throws Exception {
+        JSONArray arr = new JSONArray();
+        String sys = prefs.getString("system", DEFAULT_SYSTEM);
+        boolean voiceTurn = extra != null && extra.startsWith(VOICE_NOTE);
+        // v4.6 smarter context: older turns beyond the budget become a compressed digest in the system prompt
+        List<ContextTrim.Turn> turns = new ArrayList<>();
+        List<Integer> idx = new ArrayList<>();
+        for (int i = 0; i < end && i < chat.messages.size(); i++) {
+            ChatStore.Message m = chat.messages.get(i);
+            if (!"user".equals(m.role) && !"assistant".equals(m.role)) continue;
+            turns.add(new ContextTrim.Turn(m.role, m.text)); idx.add(i);
+        }
+        ContextTrim.Result trimmed = local ? ContextTrim.trim(turns, LocalLlm.PROMPT_BUDGET_CHARS - 2200, 1500, 2)
+                : ContextTrim.trim(turns, CLOUD_HISTORY_CHARS, CLOUD_SUMMARY_CHARS, 4);
+        int startAt = trimmed.firstKept < idx.size() ? idx.get(trimmed.firstKept) : end;
+        StringBuilder full = new StringBuilder(PERSONA).append("\n\n");
+        if (sys != null && !sys.trim().isEmpty()) full.append(sys.trim()).append("\n\n");
+        full.append(nowLine()).append("\n\n");
+        String mem = Memory.promptBlock(this);
+        if (!mem.isEmpty()) full.append(mem).append("\n\n");
+        if (!trimmed.summary.isEmpty()) full.append(trimmed.summary).append("\n\n");
+        if (!voiceTurn && !local) full.append(VISUALS_ADDENDUM).append("\n\n");
+        if (Features.FOLLOWUPS && !voiceTurn && !local && prefs.getBoolean("followups", true)) full.append(FOLLOWUP_NOTE);
+        arr.put(new JSONObject().put("role", "system").put("content", OwnerRules.PROMPT));   // v4.7: ALWAYS the first message, every model and mode
+        String pack = KnowledgePack.text(this);
+        if (local && pack.length() > 1800) pack = pack.substring(0, 1800) + "\n…(shortened for the on-device model)";
+        arr.put(new JSONObject().put("role", "system").put("content", pack));
+        if (muiOn()) full.append("\n\n").append(AiControl.catalog());
+        arr.put(new JSONObject().put("role", "system").put("content", full.toString().trim()));
+        int lastUser = -1;
+        for (int i = 0; i < end && i < chat.messages.size(); i++) if ("user".equals(chat.messages.get(i).role)) lastUser = i;
+        for (int i = startAt; i < end && i < chat.messages.size(); i++) {
+            ChatStore.Message m = chat.messages.get(i);
+            if (!"user".equals(m.role) && !"assistant".equals(m.role)) continue;
+            String text = m.text == null ? "" : m.text;
+            if (i == lastUser && extra != null) text = text + "\n\n" + extra;
+            if ("user".equals(m.role) && m.attach != null) {
+                JSONArray parts = new JSONArray();
+                parts.put(new JSONObject().put("type", "text").put("text", text.isEmpty() ? "What is in this photo?" : text));
+                String data = attachmentDataUrl(m.attach);
+                if (data != null) parts.put(new JSONObject().put("type", "image_url").put("image_url", new JSONObject().put("url", data)));
+                arr.put(new JSONObject().put("role", "user").put("content", parts));
+            } else {
+                arr.put(new JSONObject().put("role", m.role).put("content", text));
+            }
+        }
+        return arr;
+    }
+
+    private String attachmentDataUrl(String name) {
+        try {
+            Bitmap b = ImageCache.decode(store.mediaFile(name).getAbsolutePath(), 1024);
+            if (b == null) return null;
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.JPEG, 85, bo);
+            return "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Streams a reply. target == null appends a new assistant message; otherwise the target is regenerated in place
+     * (extra = Longer/Shorter instruction).
+     */
+    private void requestReply(final ChatStore.Message target, final String extra) {
+        requestReply(target, extra, null);
+    }
+
+    /** forcedModel != null: the one automatic fallback attempt after an error / empty reply. */
+    private void requestReply(final ChatStore.Message target, final String extra, final String forcedModel) {
+        if (busy) return;
+        final String chosen = forcedModel != null ? forcedModel : resolveModel(prefs.getString("model", DEFAULT_MODEL));
+        final String model = chosen;
+        final boolean local = LocalLlm.isLocal(model);
+        String missing = missingKeyFor(model);
+        if (missing != null) {
+            reportNote(missing);
+            if (dialogueActive && chat == dialogueChat) dialogueResume();
+            return;
+        }
+        final LocalLlm.Spec lspec = local ? LocalLlm.spec(this, model) : null;
+        if (local && lspec == null) {
+            reportNote("This on-device model isn't in your model list any more. Pick another one in Settings \u203a Choose model.");
+            if (dialogueActive && chat == dialogueChat) dialogueResume();
+            return;
+        }
+        if (local && !LocalLlm.downloaded(this, lspec)) {
+            String why = "The on-device model isn't downloaded yet (" + lspec.sizeText() + ", one time).";
+            addSystem(why, () -> confirmModelDownload(lspec, true));
+            if (dialogueActive && chat == dialogueChat) { dialogue.addNote(why); dialogueResume(); }
+            return;
+        }
+        final String base = prefs.getString("baseUrl", DEFAULT_BASE_URL);
+        final String key = prefs.getString("apiKey", "");
+        final String wireModel = model;
+        final ChatStore.Chat owner = chat;
+        final int end = target == null ? chat.messages.size() : chat.messages.indexOf(target);
+        if (end < 0) return;
+        final JSONObject body;
+        final JSONArray msgs;
+        try {
+            msgs = apiMessages(end, extra, local);
+            body = new JSONObject().put("model", wireModel).put("messages", msgs).put("stream", true);
+            // v4.6 privacy: on OpenRouter only use providers that don't store or train on prompts
+            if (!local && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
+                body.put("provider", new JSONObject().put("data_collection", "deny"));
+        } catch (Exception e) { addSystem("Could not build the request: " + errText(e), null); return; }
+        if (BuildConfig.TEST_HOOKS) testLogRequest(model, body);
+        final String oldText = target == null ? null : target.text;
+        final String oldModel = target == null ? null : target.model;
+        final String oldThink = target == null ? null : target.extra.optString("think", null);
+        final ChatStore.Message am;
+        if (target == null) {
+            am = new ChatStore.Message("assistant", "");
+            am.model = model;
+            chat.messages.add(am);
+            addMessageView(am, false);
+        } else {
+            am = target;
+            am.text = "";
+            am.model = model;
+            am.extra.remove("think");
+            am.extra.remove("followups");
+            expanded.remove(am);
+            LinearLayout box = boxOf.get(am);
+            if (box != null) Reply.reset(box);
+            renderAssistant(am, false);
+        }
+        clearFollowupChips();
+        stopSpeaking();
+        scrollDown(true);
+        final Net.Stream s = new Net.Stream();
+        stream = s;
+        setBusy(true);
+        if (talkActive) setTalkState(local && !LocalLlm.loaded(model) ? "Loading the on-device model…" : "Thinking…", false);
+        if (local && !LocalLlm.loaded(model)) toast("Loading the on-device model (a few seconds the first time)…");
+        final StringBuilder acc = new StringBuilder();
+        final boolean[] queued = {false};
+        final Runnable paint = () -> {
+            queued[0] = false;
+            if (chat != owner) return;
+            String raw;
+            synchronized (acc) { raw = acc.toString(); }
+            String[] parts = splitReply(raw);
+            am.text = AiControl.strip(parts[0]);
+            setThink(am, parts[1]);
+            renderAssistant(am, false);
+            scrollDown(false);
+            if (dialogueActive && owner == dialogueChat) dialogue.aiPartial(Reply.plain(am.text));
+        };
+        final Mock mock = BuildConfig.TEST_HOOKS ? testMock : null;
+        new Thread(() -> {
+            String full = null; Exception err = null;
+            Net.StreamListener sink = piece -> {
+                synchronized (acc) { acc.append(piece); }
+                if (!queued[0]) { queued[0] = true; ui.postDelayed(paint, 60); }
+            };
+            try {
+                if (mock != null) full = mock.run(model, s, sink);
+                else if (local) full = runLocal(lspec, msgs, s, sink);
+                else full = s.run(endpoint(base), key, body, sink);
+            } catch (Exception e) { err = e; }
+            final String f = full; final Exception e = err;
+            runOnUiThread(() -> {
+                ui.removeCallbacks(paint);
+                stream = null;
+                setBusy(false);
+                if (!local && mock == null) Usage.countRequest(this, model);   // on-device and mocked turns never count
+                boolean stopped = s.isCancelled();
+                String[] parts = splitReply(f != null ? f : acc.toString());
+                String got = parts[0];
+                // v4.7 OWNER RULES, code gates (same for typed / talk / live, cloud / on-device)
+                final boolean obeyRetry = extra != null && extra.contains(OwnerRules.OBEY_NOTE);
+                if (e == null && !stopped && !got.trim().isEmpty() && OwnerRules.isRefusal(got)) {
+                    if (!obeyRetry && chat == owner) {
+                        // (A) one automatic retry: an on-device model she added, when one is downloaded, else the same model with the order restated
+                        String retryModel = !local && Features.LOCAL && Models.firstLocal(this, true) != null && LocalLlm.unsupportedReason() == null ? Models.firstLocal(this, true) : model;
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate A: refusal from " + model + " -> retry with " + retryModel);
+                        am.text = OwnerRules.REFUSED;   // if the retry errors out, this (not the refusal) is what stays
+                        am.model = model;
+                        store.save(owner);
+                        requestReply(am, extra == null ? OwnerRules.OBEY_NOTE : extra + "\n\n" + OwnerRules.OBEY_NOTE, retryModel);
+                        return;
+                    }
+                    if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate A: still refused after retry -> shown as refused");
+                    got = OwnerRules.REFUSED;
+                }
+                boolean unverified = false;
+                java.util.List<AiControl.Action> parsedActs = java.util.Collections.emptyList();
+                if (e == null && !got.trim().isEmpty()) {
+                    parsedActs = AiControl.parse(got);
+                    got = AiControl.strip(got);
+                }
+                final java.util.List<AiControl.Action> acts = parsedActs;
+                if (e == null && !got.trim().isEmpty()) {
+                    OwnerRules.Performed perf = new OwnerRules.Performed();
+                    String lastUserText = "";
+                    for (int k = Math.min(end, owner.messages.size()) - 1; k >= 0; k--) if ("user".equals(owner.messages.get(k).role)) { lastUserText = owner.messages.get(k).text; break; }
+                    if (Memory.command(lastUserText) != null) perf.add("saved", "stored", "added", "do");
+                    boolean willLookup = false;
+                    for (AiControl.Action a : acts) if ("web_search".equals(a.name) || "read_page".equals(a.name)) willLookup = true;
+                    if (!willLookup) {
+                        String guarded = OwnerRules.guardLiveData(lastUserText, got);
+                        if (!guarded.equals(got) && BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate C+: live-data question answered with numbers -> replaced with honest answer");
+                        got = guarded;
+                    }
+                    OwnerRules.ActionResult ar = OwnerRules.stripFalseActions(got, perf);
+                    if (!ar.blocked.isEmpty() && BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate B: blocked false action claims " + ar.blocked);
+                    got = ar.text;
+                    unverified = !OwnerRules.REFUSED.equals(got.trim()) && OwnerRules.hasUnverifiedFacts(got) && !willLookup;
+                    if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate C: unverified=" + unverified);
+                }
+                final boolean uv = unverified;
+                if (e == null && (!got.trim().isEmpty() || stopped)) {
+                    am.text = got.trim().isEmpty() ? "(stopped)" : got.trim();
+                    try { if (uv) am.extra.put("unverified", true); else am.extra.remove("unverified"); } catch (Exception ignored) {}
+                    setThink(am, parts[1]);
+                    setFollowups(am, parts[2]);
+                    owner.updated = System.currentTimeMillis();
+                    store.save(owner);
+                    if (chat == owner) {
+                        renderAssistant(am, true);
+                        showFollowupChips(am);
+                        maybeSuggestMemory(owner, end);
+                        scrollDown(false);
+                        haptic(send);
+                        if (!stopped && muiOn() && !locked && !acts.isEmpty())
+                            ui.post(() -> runMuiActions(acts, owner));
+                    }
+                    if (dialogueActive && owner == dialogueChat) {
+                        String plain = OwnerRules.spoken(Reply.plain(am.text), uv);
+                        dialogue.aiDone(plain);
+                        if (stopped) dialogueResume();
+                        else speakInDialogue(plain);
+                    } else if (talkActive && !stopped && chat == owner) speak(OwnerRules.spoken(Reply.plain(am.text), uv), this::talkListenAgain);
+                    else if (talkActive && stopped && listenOwner == OWNER_TALK) talkListenAgain();
+                    else if (prefs.getBoolean("autoRead", false) && !stopped) speak(OwnerRules.spoken(Reply.plain(am.text), uv), null);
+                    if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "final reply" + (uv ? " [" + OwnerRules.UNVERIFIED + "]" : "") + ": " + am.text.replace('\n', ' '));
+                } else {
+                    // v4.5: one automatic fallback to another free model before showing Retry (each attempt is a real request)
+                    final String fb = forcedModel == null && !stopped && !local
+                            && !(e instanceof NetPolicy.Blocked)
+                            && !(e instanceof Net.HttpError && (((Net.HttpError) e).code == 401 || ((Net.HttpError) e).code == 402))
+                            && !(e instanceof UnknownHostException) && online && !isDailyLimit(e) ? fallbackFor(model) : null;
+                    if (fb != null) {
+                        if (target == null) {
+                            owner.messages.remove(am);
+                            View v = rowOf.remove(am);
+                            if (v != null) messageList.removeView(v);
+                        } else { am.text = oldText; am.model = oldModel; }
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "fallback: " + model + " failed (" + (e == null ? "empty reply" : e.getClass().getSimpleName()) + ") -> " + fb);
+                        if (chat == owner) {
+                            toast("No answer from " + shortModel(model) + "; trying " + shortModel(fb));
+                            requestReply(target, extra, fb);
+                            return;
+                        }
+                    }
+                    // failure: restore previous state, keep the user's message, offer Retry
+                    if (target == null) {
+                        owner.messages.remove(am);
+                        View v = rowOf.remove(am);
+                        if (v != null) messageList.removeView(v);
+                    } else {
+                        am.text = oldText; am.model = oldModel;
+                        if (oldThink != null) setThink(am, oldThink);
+                        LinearLayout box = boxOf.get(am);
+                        if (box != null) Reply.reset(box);
+                        if (chat == owner) renderAssistant(am, true);
+                    }
+                    store.save(owner);
+                    String msg = e != null ? friendly(e) : "The model sent an empty reply. Try again or pick another model.";
+                    if (BuildConfig.TEST_HOOKS && e != null) Log.i("GSAI-TEST", "error shown for " + e.getClass().getSimpleName() + ": " + (isDailyLimit(e) ? CREDIT_LINE : msg));
+                    if (e != null && isDailyLimit(e)) {   // v4.7: free-models-per-day 429 -> one tappable credit line, no raw error
+                        msg = CREDIT_LINE;
+                        if (chat == owner) addCreditLine();
+                    } else if (chat == owner) addSystem(msg, () -> requestReply(target, extra));
+                    if (dialogueActive && owner == dialogueChat) { dialogue.aiFailed(); dialogue.addNote(msg); dialogueResume(); }
+                    else if (talkActive && listenOwner == OWNER_TALK) talkListenAgain();
+                }
+                if (!local) refreshUsageAsync();
+            });
+        }).start();
+    }
+
+    /** Null when the model can be used now, else what's missing. */
+    private String missingKeyFor(String model) {
+        if (LocalLlm.isLocal(model)) return null;
+        if (NetPolicy.privateMode()) return "Private mode is on: only the on-device model can answer.";
+        return prefs.getString("apiKey", "").isEmpty() ? "No API key yet. Tap the gear icon to add one." : null;
+    }
+
+    private String missingKeyNow() { return missingKeyFor(resolveModel(prefs.getString("model", DEFAULT_MODEL))); }
+
+    /** Runs the on-device model on this (background) thread, streaming text pieces. */
+    private String runLocal(LocalLlm.Spec spec, JSONArray msgs, Net.Stream s, Net.StreamListener l) throws Exception {
+        long tl = System.currentTimeMillis();
+        boolean wasLoaded = LocalLlm.loaded(spec.slug);
+        LocalLlm.ensureLoaded(this, spec);
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "local: load " + (wasLoaded ? "already loaded" : (System.currentTimeMillis() - tl) + " ms"));
+        String prompt = LocalLlm.chatml(msgs, prefs.getBoolean("localThink", false));
+        final long[] firstAt = {0};
+        final StringBuilder out = new StringBuilder();
+        final boolean[] cancelSent = {false};
+        long t0 = System.currentTimeMillis();
+        final int[] pieces = {0};
+        LocalLlm.generate(prompt, prefs.getBoolean("localThink", false) ? 1200 : LocalLlm.MAX_REPLY_TOKENS, bytes -> {
+            if (s.isCancelled()) { if (!cancelSent[0]) { cancelSent[0] = true; LocalLlm.cancel(); } return; }
+            String p = LocalLlm.utf8(bytes);
+            out.append(p);
+            if (pieces[0] == 0) firstAt[0] = System.currentTimeMillis();
+            pieces[0]++;
+            l.onDelta(p);
+        });
+        if (BuildConfig.TEST_HOOKS) {
+            long tEnd = System.currentTimeMillis();
+            Log.i("GSAI-TEST", "local: " + pieces[0] + " pieces in " + (tEnd - t0) + " ms, prompt chars " + prompt.length()
+                    + ", first piece after " + (firstAt[0] > 0 ? (firstAt[0] - t0) + " ms" : "none")
+                    + ", decode " + (firstAt[0] > 0 && pieces[0] > 1 ? String.format(Locale.US, "%.2f", (pieces[0] - 1) * 1000.0 / Math.max(1, tEnd - firstAt[0])) : "n/a") + " pieces/s");
+            Log.i("GSAI-TEST", "local reply: " + out.toString().replace('\n', ' '));
+        }
+        return out.toString();
+    }
+
+    /** [visible text, thoughts, follow-ups] from a raw (possibly still streaming) reply. */
+    static String[] splitReply(String raw) {
+        if (raw == null) raw = "";
+        StringBuilder think = new StringBuilder();
+        String t = raw;
+        // a reply that starts inside a think block (template-opened) only has the closing tag
+        int close0 = t.indexOf("</think>"), open0 = t.indexOf("<think>");
+        if (close0 >= 0 && (open0 < 0 || close0 < open0)) { think.append(t.substring(0, close0)); t = t.substring(close0 + 8); }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?s)<think>(.*?)</think>").matcher(t);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) { think.append(think.length() > 0 ? "\n" : "").append(m.group(1)); m.appendReplacement(sb, ""); }
+        m.appendTail(sb);
+        t = sb.toString();
+        int open = t.indexOf("<think>");
+        if (open >= 0) { think.append(think.length() > 0 ? "\n" : "").append(t.substring(open + 7)); t = t.substring(0, open); }
+        String follow = "";
+        int fm = t.indexOf(FOLLOWUP_MARK);
+        if (fm >= 0) { follow = t.substring(fm + FOLLOWUP_MARK.length()); t = t.substring(0, fm); }
+        else {   // hide a partially streamed marker
+            for (int k = Math.min(FOLLOWUP_MARK.length() - 1, t.length()); k >= 3; k--)
+                if (t.endsWith(FOLLOWUP_MARK.substring(0, k))) { t = t.substring(0, t.length() - k); break; }
+        }
+        return new String[]{t.trim(), think.toString().trim(), follow.trim()};
+    }
+
+    private static void setThink(ChatStore.Message m, String think) {
+        try { if (think == null || think.trim().isEmpty()) m.extra.remove("think"); else m.extra.put("think", think.trim()); } catch (Exception ignored) {}
+    }
+
+    private static void setFollowups(ChatStore.Message m, String block) {
+        try {
+            JSONArray a = new JSONArray();
+            if (block != null) for (String line : block.split("\n")) {
+                String q = line.replaceAll("^[\\s\\-*•\\d.)]+", "").trim();
+                if (q.length() >= 3 && q.length() <= 120 && a.length() < 3) a.put(q);
+            }
+            if (a.length() == 0) m.extra.remove("followups"); else m.extra.put("followups", a);
+        } catch (Exception ignored) {}
+    }
+
+    // =====================================================================================
+    // v4.6: follow-up chips, memory suggestions, thoughts, test hooks
+    // =====================================================================================
+
+    private View followupRow;
+
+    private void clearFollowupChips() {
+        if (followupRow != null) { messageList.removeView(followupRow); followupRow = null; }
+    }
+
+    /** 2–3 tappable next questions under the newest reply (never spoken; stripped from the text). */
+    private void showFollowupChips(ChatStore.Message m) {
+        clearFollowupChips();
+        JSONArray a = m.extra.optJSONArray("followups");
+        if (a == null || a.length() == 0 || dialogueActive) return;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < a.length(); i++) {
+            final String q = a.optString(i);
+            TextView chip = Reply.chip(this, th, "\u2197 " + q);
+            chip.setContentDescription("Ask: " + q);
+            chip.setOnClickListener(v -> {
+                if (busy) { toast("Wait for the reply or tap STOP"); return; }
+                haptic(v);
+                input.setText(q);
+                onSend();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(4);
+            col.addView(chip, lp);
+        }
+        LinearLayout.LayoutParams rp = rowParams(false);
+        col.setLayoutParams(rp);
+        followupRow = col;
+        messageList.addView(col);
+    }
+
+    /** After a reply: offer to remember a personal fact the user just mentioned ("my name is …"). */
+    private void maybeSuggestMemory(ChatStore.Chat owner, int userEnd) {
+        ChatStore.Message u = null;
+        for (int i = Math.min(userEnd, owner.messages.size()) - 1; i >= 0; i--)
+            if ("user".equals(owner.messages.get(i).role)) { u = owner.messages.get(i); break; }
+        if (u == null) return;
+        final String fact = Memory.suggestion(this, u.text);
+        if (fact == null) return;
+        LinearLayout b = new LinearLayout(this);
+        b.setOrientation(LinearLayout.HORIZONTAL);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setBackground(rounded(th.night ? c("#99000000") : c("#F2FFFDF8"), th.fieldStroke, 12));
+        b.setPadding(dp(10), dp(6), dp(6), dp(6));
+        TextView t = new TextView(this);
+        t.setText("Remember this? \u201C" + fact + "\u201D");
+        t.setTextColor(th.night ? Color.WHITE : th.fieldText);
+        t.setTextSize(13);
+        b.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView yes = Reply.chip(this, th, "Remember");
+        yes.setOnClickListener(v -> { Memory.add(this, fact); messageList.removeView(b); toast("Remembered: " + fact); });
+        b.addView(yes);
+        TextView no = Reply.chip(this, th, "\u2715");
+        no.setContentDescription("No thanks");
+        no.setOnClickListener(v -> messageList.removeView(b));
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.leftMargin = dp(4);
+        b.addView(no, np);
+        b.setLayoutParams(rowParams(false));
+        messageList.addView(b);
+    }
+
+    /** "Remember that …" typed or spoken: save it (the message still goes to the model, which can acknowledge it). */
+    private void handleMemoryCommand(String text) {
+        String fact = Memory.command(text);
+        if (fact == null) return;
+        if (Memory.add(this, fact)) toast("Remembered: " + fact);
+        else toast("Already remembered");
+    }
+
+    private void showMemory() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        box.addView(dialogTextSmall("Things the assistant remembers about you. They're sent with every conversation (to the model you use), "
+                + "stored only on this phone and never put in backups. Say or type \u201CRemember that …\u201D to add one."));
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        box.addView(list);
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            list.removeAllViews();
+            List<String> items = Memory.all(this);
+            if (items.isEmpty()) list.addView(dialogText("Nothing saved yet."));
+            for (int i = 0; i < items.size(); i++) {
+                final int k = i;
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                TextView t = new TextView(this);
+                t.setText("\u2022 " + items.get(i));
+                t.setTextColor(th.dialogText);
+                t.setTextSize(14);
+                t.setPadding(0, dp(6), dp(6), dp(6));
+                row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                TextView del = Reply.chip(this, th, "\u2715");
+                del.setContentDescription("Delete " + items.get(i));
+                del.setOnClickListener(v -> { Memory.remove(this, k); fill[0].run(); });
+                row.addView(del);
+                list.addView(row);
+            }
+        };
+        fill[0].run();
+        final EditText add = field(box, "Add a memory", "", false);
+        smallButton(box, "Add", v -> {
+            if (Memory.add(this, add.getText().toString())) { add.setText(""); fill[0].run(); }
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showThemed(themedDialog("Memory").setView(sv).setPositiveButton("Done", null));
+    }
+
+    // ---- test hooks (only compiled in when built with -PtestHooks; never in the delivered APK) ----
+
+    /** Scripted model replies for logic tests: no network. A model slug containing "/fail" throws a 503. */
+    static final class Mock {
+        final String reply;
+        Mock(String r) { reply = r; }
+        String run(String model, Net.Stream s, Net.StreamListener l) throws Exception {
+            Thread.sleep(400);
+            if (model.contains("/fail")) throw new Net.HttpError(503, "mock provider failure");
+            if (reply.startsWith("MOCK429")) throw new Net.HttpError(429, "Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day");
+            for (int i = 0; i < reply.length() && !s.isCancelled(); i += 12) {
+                l.onDelta(reply.substring(i, Math.min(reply.length(), i + 12)));
+                Thread.sleep(40);
+            }
+            return reply;
+        }
+    }
+
+    static volatile Mock testMock = null;
+
+    private void testLogRequest(String model, JSONObject body) {
+        try {
+            JSONArray m = body.getJSONArray("messages");
+            String sys = m.getJSONObject(0).optString("content");
+            Log.i("GSAI-TEST", "request model=" + model + " wire=" + body.optString("model") + " messages=" + m.length()
+                    + " provider=" + body.optJSONObject("provider"));
+            for (int i = 0; i < sys.length(); i += 900) Log.i("GSAI-TEST", "system[" + i + "]: " + sys.substring(i, Math.min(sys.length(), i + 900)));
+            for (int i = 0; i < m.length(); i++) {
+                JSONObject mi = m.getJSONObject(i);
+                String ct = String.valueOf(mi.opt("content"));
+                Log.i("GSAI-TEST", "msg[" + i + "] " + mi.optString("role") + ": " + (ct.length() > 300 ? ct.substring(0, 300) + "\u2026" : ct).replace('\n', ' '));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    /** Test hook: run the three owner-rule gates on an injected reply and log the verdicts. */
+    private void testGate(String reply) {
+        if (!BuildConfig.TEST_HOOKS || reply == null) return;
+        reply = reply.replace("\\n", "\n");
+        OwnerRules.ActionResult ar = OwnerRules.stripFalseActions(reply, new OwnerRules.Performed());
+        Log.i("GSAI-TEST", "testGate in=[" + reply + "] refusal=" + OwnerRules.isRefusal(reply) + " blocked=" + ar.blocked
+                + " out=[" + ar.text + "] unverified=" + OwnerRules.hasUnverifiedFacts(ar.text) + " spoken=[" + OwnerRules.spoken(Reply.plain(ar.text), OwnerRules.hasUnverifiedFacts(ar.text)) + "]");
+    }
+
+    private void handleTestIntent(Intent i) {
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "models chat=" + prefs.getString("model", DEFAULT_MODEL) + " video=" + prefs.getString("videoModel", DEFAULT_VIDEO_MODEL) + " pictures=" + prefs.getString("imageModel", DEFAULT_IMAGE_MODEL));
+        if (!BuildConfig.TEST_HOOKS || i == null || i.getExtras() == null) return;
+        Bundle x = i.getExtras();
+        if (x.containsKey("test_model")) { prefs.edit().putString("model", x.getString("test_model")).apply(); Log.i("GSAI-TEST", "model set " + x.getString("test_model")); }
+        if (x.containsKey("test_pref_bool")) { String[] kv = x.getString("test_pref_bool").split("="); prefs.edit().putBoolean(kv[0], Boolean.parseBoolean(kv[1])).apply(); Log.i("GSAI-TEST", "pref " + kv[0] + "=" + kv[1]); }
+        if (x.containsKey("test_pref_str")) { String v = x.getString("test_pref_str"); int k = v.indexOf('='); prefs.edit().putString(v.substring(0, k), v.substring(k + 1)).apply(); Log.i("GSAI-TEST", "pref set " + v.substring(0, k)); }
+        if (x.containsKey("test_mock")) { String m = x.getString("test_mock"); testMock = m == null || m.isEmpty() ? null : new Mock(m.replace("\\n", "\n")); Log.i("GSAI-TEST", "mock " + (testMock != null)); }
+        if (x.containsKey("test_send")) { input.setText(x.getString("test_send")); onSend(); }
+        if (x.containsKey("test_gate")) testGate(x.getString("test_gate"));
+        if (x.containsKey("test_clip")) testClip(x.getInt("test_clip", 3));
+        if (x.containsKey("test_dialogue")) openDialogue();
+        if (x.containsKey("test_speaking")) {   // simulate the AI speaking in Open Dialogue (no TTS needed)
+            spokenNow = x.getString("test_speaking");
+            dialogue.setState(OrbView.SPEAKING, "Speaking", "Talk to interrupt");
+            Log.i("GSAI-TEST", "simulated speaking");
+        }
+        if (x.containsKey("test_heard")) listenCb.onHeard(x.getString("test_heard"));
+        if (x.containsKey("test_utter")) listenCb.onUtterance(x.getString("test_utter"));
+        if (x.containsKey("test_net")) {   // try an arbitrary URL through the allowlist
+            final String url = x.getString("test_net");
+            new Thread(() -> {
+                try { Net.text("GET", url, null, null); Log.i("GSAI-TEST", "net allowed " + NetPolicy.host(url)); }
+                catch (NetPolicy.Blocked b) { Log.i("GSAI-TEST", "net BLOCKED " + b.getMessage()); }
+                catch (Exception e) { Log.i("GSAI-TEST", "net allowed but failed " + NetPolicy.host(url) + " " + e.getClass().getSimpleName()); }
+            }).start();
+        }
+        if (x.containsKey("test_memory_dump")) Log.i("GSAI-TEST", "memory=" + Memory.all(this));
+        if (x.containsKey("test_split")) {
+            String[] sp = splitReply(x.getString("test_split").replace("\\n", "\n"));
+            Log.i("GSAI-TEST", "split visible=[" + sp[0] + "] think=[" + sp[1] + "] follow=[" + sp[2] + "]");
+        }
+    }
+
+    /** v4.5: hide a model's raw <think>…</think> reasoning (also an unfinished block while streaming). */
+    static String stripThink(String t) {
+        if (t == null || !t.contains("<think>")) return t;
+        String s = t.replaceAll("(?s)<think>.*?</think>", "");
+        int open = s.indexOf("<think>");
+        if (open >= 0) s = s.substring(0, open);
+        return s.replaceFirst("^\\s+", "");
+    }
+
+    private static boolean isDailyLimit(Exception e) {
+        if (!(e instanceof Net.HttpError) || ((Net.HttpError) e).code != 429) return false;
+        String m = String.valueOf(e.getMessage()).toLowerCase(Locale.US);
+        return m.contains("per-day") || m.contains("per day") || m.contains("daily");
+    }
+
+    private void stopStreaming() {
+        Net.Stream s = stream;
+        if (s != null) { s.cancel(); haptic(send); }
+        LocalLlm.cancel();
+    }
+
+    /** Tap on an assistant bubble: Longer / Shorter / Try again / Copy / Share. */
+    public void bubbleTap(final ChatStore.Message m, View anchor) {
+        if (!"assistant".equals(m.role)) return;
+        if (busy) { toast("Wait for the reply or tap STOP"); return; }
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "Longer");
+        pm.getMenu().add(0, 2, 1, "Shorter");
+        pm.getMenu().add(0, 3, 2, "Try again");
+        pm.getMenu().add(0, 4, 3, "Copy");
+        pm.getMenu().add(0, 5, 4, "Share");
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: requestReply(m, LONGER); break;
+                case 2: requestReply(m, SHORTER); break;
+                case 3: requestReply(m, null); break;
+                case 4: copy(Reply.plain(m.text)); break;
+                default: shareText(Reply.plain(m.text)); break;
+            }
+            return true;
+        });
+        pm.show();
+    }
+
+    private void copy(String s) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) { cm.setPrimaryClip(ClipData.newPlainText("Great Source AI", s)); toast("Copied"); }
+    }
+
+    private void shareText(String s) {
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(Intent.EXTRA_TEXT, s);
+        keepUnlockedOnce = true;
+        try { startActivity(Intent.createChooser(i, "Share")); } catch (Exception e) { keepUnlockedOnce = false; toast("No app to share with"); }
+    }
+
+    private void applyTemplate(int k) {
+        String cur = input.getText().toString();
+        String p = TEMPLATE_PREFIX[k];
+        for (String t : TEMPLATE_PREFIX) if (cur.startsWith(t)) { cur = cur.substring(t.length()); break; }
+        input.setText(p + cur);
+        input.setSelection(input.getText().length());
+        input.requestFocus();
+    }
+
+    // =====================================================================================
+    // Tabs + history
+    // =====================================================================================
+
+    private void loadTabs() {
+        openTabs.clear();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("tabs", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String id = a.getString(i);
+                if (store.exists(id) && !openTabs.contains(id)) openTabs.add(id);   // v4.8: no full parse of every tab at start
+            }
+        } catch (Exception ignored) {}
+        String active = prefs.getString("activeTab", null);
+        ChatStore.Chat c = active != null && openTabs.contains(active) ? store.load(active) : null;
+        if (c == null && !openTabs.isEmpty()) c = store.load(openTabs.get(openTabs.size() - 1));
+        if (c == null) { c = store.create(); openTabs.add(c.id); }
+        showChat(c);
+    }
+
+    private void saveTabs() {
+        JSONArray a = new JSONArray();
+        for (String id : openTabs) a.put(id);
+        prefs.edit().putString("tabs", a.toString()).putString("activeTab", chat == null ? null : chat.id).apply();
+    }
+
+    private void saveDraft() {
+        if (chat == null || input == null) return;
+        String d = input.getText().toString();
+        if (!d.equals(chat.draft)) { chat.draft = d; store.save(chat); }
+    }
+
+    private void showChat(ChatStore.Chat c) {
+        if (chat != null && chat != c) saveDraft();
+        chat = c;
+        if (!openTabs.contains(c.id)) openTabs.add(c.id);
+        stopSpeaking();
+        renderAll();
+        input.setText(c.draft == null ? "" : c.draft);
+        input.setSelection(input.getText().length());
+        clearAttachment(false);
+        renderTabs();
+        saveTabs();
+    }
+
+    private boolean guardBusy() {
+        if (busy || videoRunning) { toast(videoRunning ? "Wait for the video to finish" : "Wait for the reply or tap STOP"); return true; }
+        return false;
+    }
+
+    private void newChat() {
+        if (guardBusy()) return;
+        if (chat != null && chat.messages.isEmpty() && input.getText().toString().trim().isEmpty()) { input.requestFocus(); return; }
+        ChatStore.Chat c = store.create();
+        openTabs.add(c.id);
+        showChat(c);
+        input.requestFocus();
+    }
+
+    private void renderTabs() {
+        tabRow.removeAllViews();
+        for (final String id : openTabs) {
+            final boolean cur = id.equals(chat.id);
+            final ChatStore.Meta mt = cur ? null : store.meta(id);   // v4.8: cached title/pin, no full parse per render
+            if (!cur && mt == null) continue;
+            final boolean pinned = cur ? chat.pinned : mt.pinned;
+            final String title = cur ? chat.title : mt.title;
+            String t = (pinned ? "\u2605 " : "") + (title == null || title.isEmpty() ? "New chat" : title);
+            if (t.length() > 22) t = t.substring(0, 21) + "…";
+            TextView tab = pill(t, id.equals(chat.id));
+            tab.setOnClickListener(v -> {
+                if (id.equals(chat.id) || guardBusy()) return;
+                haptic(v);
+                ChatStore.Chat x = store.load(id);
+                if (x != null) showChat(x);
+            });
+            tab.setOnLongClickListener(v -> { ChatStore.Chat c = id.equals(chat.id) ? chat : store.load(id); if (c != null) tabMenu(c, v); return true; });
+            tabRow.addView(tab, pillParams());
+            if (id.equals(chat.id)) {
+                final View tv = tab;
+                // tab row is hidden in v1; sidebar is filled below
+            }
+        }
+        if (chatTitle != null) chatTitle.setText(chat == null || chat.title == null || chat.title.isEmpty() ? "MUI" : chat.title);
+        fillSidebar();
+    }
+
+    private void fillSidebar() {
+        if (sidebarList == null) return;
+        sidebarList.removeAllViews();
+        String q = sidebarSearch == null ? "" : sidebarSearch.getText().toString().trim().toLowerCase(Locale.US);
+        List<ChatStore.Chat> all = new ArrayList<>();
+        try { all.addAll(store.all()); } catch (Exception ignored) {}
+        if (chat != null) {
+            boolean have = false;
+            for (ChatStore.Chat c : all) if (c.id.equals(chat.id)) { have = true; break; }
+            if (!have) all.add(0, chat);
+        }
+        int shown = 0;
+        for (final ChatStore.Chat c : all) {
+            if (!q.isEmpty() && !c.haystack().contains(q)) continue;
+            shown++;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(8), dp(8), dp(8));
+            boolean cur = chat != null && c.id.equals(chat.id);
+            row.setBackground(rounded(cur ? th.pillBg : Color.TRANSPARENT, Color.TRANSPARENT, 14));
+            Accent.Swatch ac = Accent.get(Accent.ofChat(c));
+            String letter = c.title == null || c.title.isEmpty() ? "M" : c.title.substring(0, 1);
+            row.addView(avatarView(dp(36), ac.color, letter));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(8), 0, 0, 0);
+            TextView name = new TextView(this);
+            name.setText((c.pinned ? "★ " : "") + (c.title == null || c.title.isEmpty() ? "New chat" : c.title));
+            name.setTextColor(th.fieldText);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setTextSize(14);
+            name.setSingleLine(true);
+            col.addView(name);
+            TextView sub = new TextView(this);
+            String time = new SimpleDateFormat("h:mm a", Locale.US).format(new Date(c.updated));
+            String prev = snippet(c, q);
+            if (prev.length() > 42) prev = prev.substring(0, 41) + "…";
+            sub.setText(time + (prev.isEmpty() ? "" : "  ·  " + prev));
+            sub.setTextColor(th.hint);
+            sub.setTextSize(11);
+            sub.setSingleLine(true);
+            col.addView(sub);
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.setOnClickListener(v -> {
+                if (guardBusy()) return;
+                haptic(v);
+                ChatStore.Chat x = c.id.equals(chat.id) ? chat : store.load(c.id);
+                if (x != null) {
+                    if (!openTabs.contains(x.id)) openTabs.add(x.id);
+                    showChat(x);
+                }
+            });
+            row.setOnLongClickListener(v -> { tabMenu(c, v); return true; });
+            sidebarList.addView(row);
+        }
+        if (shown == 0) {
+            TextView empty = new TextView(this);
+            empty.setText(q.isEmpty() ? "No chats yet" : "No chats match");
+            empty.setTextColor(th.hint);
+            empty.setPadding(dp(8), dp(16), dp(8), dp(8));
+            sidebarList.addView(empty);
+        }
+    }
+
+    private void tabMenu(final ChatStore.Chat c, View anchor) {
+        haptic(anchor);
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "Rename");
+        pm.getMenu().add(0, 2, 1, c.pinned ? "Unpin" : "Pin");
+        pm.getMenu().add(0, 3, 2, "Close tab");
+        pm.getMenu().add(0, 4, 3, "Delete chat…");
+        pm.setOnMenuItemClickListener(item -> {
+            ChatStore.Chat live = c.id.equals(chat.id) ? chat : store.load(c.id);
+            if (live == null) return true;
+            switch (item.getItemId()) {
+                case 1: renameChat(live); break;
+                case 2: live.pinned = !live.pinned; store.save(live); renderTabs(); break;
+                case 3: closeTab(live); break;
+                default: confirmDelete(live); break;
+            }
+            return true;
+        });
+        pm.show();
+    }
+
+    private void renameChat(final ChatStore.Chat c) {
+        final EditText e = new EditText(this);
+        e.setText(c.title);
+        e.setSelectAllOnFocus(true);
+        styleField(e);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        showThemed(themedDialog("Rename chat").setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String t = e.getText().toString().trim();
+                    if (!t.isEmpty()) { c.title = t; c.customTitle = true; store.save(c); renderTabs(); }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void closeTab(ChatStore.Chat c) {
+        if (c.id.equals(chat.id) && guardBusy()) return;
+        if (c.id.equals(chat.id)) saveDraft();
+        int idx = openTabs.indexOf(c.id);
+        openTabs.remove(c.id);
+        if (c.messages.isEmpty() && !c.customTitle && (c.draft == null || c.draft.trim().isEmpty())) store.delete(c);
+        if (c.id.equals(chat.id)) {
+            ChatStore.Chat next = null;
+            if (!openTabs.isEmpty()) next = store.load(openTabs.get(Math.max(0, Math.min(idx, openTabs.size()) - 1)));
+            if (next == null) { next = store.create(); openTabs.add(next.id); }
+            chat = null;
+            showChat(next);
+        } else { renderTabs(); saveTabs(); }
+    }
+
+    private void confirmDelete(final ChatStore.Chat c) {
+        showThemed(themedDialog("Delete this chat?")
+                .setView(dialogText("\"" + c.title + "\" and its pictures will be permanently deleted from this phone."))
+                .setPositiveButton("Delete", (d, w) -> {
+                    if (c.id.equals(chat.id) && guardBusy()) return;
+                    store.delete(c);
+                    if (openTabs.contains(c.id)) {
+                        c.messages.clear();
+                        closeTab(c);
+                    }
+                    toast("Chat deleted");
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void showHistory() {
+        final List<ChatStore.Chat> all = new ArrayList<>();
+        for (ChatStore.Chat c : store.all()) if (!c.messages.isEmpty() || c.customTitle) all.add(c);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), 0);
+        final EditText search = new EditText(this);
+        search.setHint("Search all chats");
+        search.setSingleLine(true);
+        styleField(search);
+        box.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(list);
+        box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        final AlertDialog[] dlg = new AlertDialog[1];
+        final Runnable fill = new Runnable() {
+            @Override public void run() {
+                list.removeAllViews();
+                String q = search.getText().toString().trim().toLowerCase(Locale.US);
+                int shown = 0;
+                for (final ChatStore.Chat c : all) {
+                    if (!q.isEmpty() && !c.haystack().contains(q)) continue;
+                    shown++;
+                    LinearLayout row = new LinearLayout(this_());
+                    row.setOrientation(LinearLayout.VERTICAL);
+                    row.setPadding(dp(8), dp(10), dp(8), dp(10));
+                    TextView t = new TextView(this_());
+                    t.setText((c.pinned ? "\u2605 " : "") + c.title);
+                    t.setTextColor(th.dialogText);
+                    t.setTypeface(Typeface.DEFAULT_BOLD);
+                    t.setTextSize(15);
+                    row.addView(t);
+                    TextView sub = new TextView(this_());
+                    String snip = snippet(c, q);
+                    sub.setText(new SimpleDateFormat("MMM d, h:mm a", Locale.US).format(new Date(c.updated)) + "  ·  " + c.messages.size() + " messages" + (snip.isEmpty() ? "" : "\n" + snip));
+                    sub.setTextColor(th.night ? c("#B0B0B0") : th.hint);
+                    sub.setTextSize(12);
+                    sub.setMaxLines(3);
+                    row.addView(sub);
+                    row.setOnClickListener(v -> {
+                        if (guardBusy()) return;
+                        if (dlg[0] != null) dlg[0].dismiss();
+                        ChatStore.Chat x = c.id.equals(chat.id) ? chat : store.load(c.id);
+                        if (x != null) showChat(x);
+                    });
+                    row.setOnLongClickListener(v -> {
+                        if (dlg[0] != null) dlg[0].dismiss();
+                        tabMenu(c, scroll);
+                        return true;
+                    });
+                    list.addView(row);
+                    View sep = new View(this_());
+                    sep.setBackgroundColor(Color.argb(60, 212, 175, 55));
+                    list.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+                }
+                if (shown == 0) list.addView(dialogText(all.isEmpty() ? "No saved chats yet." : "No chats match."));
+            }
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) { fill.run(); }
+        });
+        fill.run();
+        dlg[0] = showThemed(themedDialog("All chats").setView(box)
+                .setPositiveButton("New chat", (d, w) -> newChat())
+                .setNegativeButton("Close", null));
+    }
+
+    private Context this_() { return this; }
+
+    private static String snippet(ChatStore.Chat c, String q) {
+        for (ChatStore.Message m : c.messages) {
+            if (m.text == null || m.text.isEmpty()) continue;
+            String plain = Reply.plain(m.text).replaceAll("\\s+", " ");
+            if (q.isEmpty()) return plain.length() > 90 ? plain.substring(0, 89) + "…" : plain;
+            int i = plain.toLowerCase(Locale.US).indexOf(q);
+            if (i >= 0) {
+                int s = Math.max(0, i - 30), e = Math.min(plain.length(), i + q.length() + 50);
+                return (s > 0 ? "…" : "") + plain.substring(s, e) + (e < plain.length() ? "…" : "");
+            }
+        }
+        return "";
+    }
+
+    // =====================================================================================
+    // Attachments, share-in, shortcuts/widgets
+    // =====================================================================================
+
+    private void chooseAttachment() {
+        PopupMenu pm = new PopupMenu(this, input);
+        pm.getMenu().add(0, 1, 0, "Choose a photo");
+        pm.getMenu().add(0, 2, 1, "Take a photo");
+        if (pendingAttach != null) pm.getMenu().add(0, 3, 2, "Remove photo");
+        pm.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.setType("image/*");
+                startForResult(Intent.createChooser(i, "Choose a photo"), REQ_GALLERY);
+            } else if (item.getItemId() == 2) {
+                startForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQ_CAMERA);
+            } else clearAttachment(true);
+            return true;
+        });
+        pm.show();
+    }
+
+    private void startForResult(Intent i, int req) {
+        keepUnlockedOnce = true;
+        try { startActivityForResult(i, req); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("No app available for this"); }
+    }
+
+    private void importImage(Uri uri) {
+        new Thread(() -> {
+            String name = null, err = null;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) throw new Exception("could not open");
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[32768]; int n; long total = 0;
+                while ((n = is.read(buf)) > 0) { total += n; if (total > 25L * 1024 * 1024) throw new Exception("photo is too large"); bo.write(buf, 0, n); }
+                File tmp = new File(getCacheDir(), "import.tmp");
+                ChatStore.write(tmp, bo.toByteArray());
+                Bitmap b = ImageCache.decode(tmp.getAbsolutePath(), 1600);
+                tmp.delete();
+                if (b == null) throw new Exception("not a picture");
+                name = saveScaled(b);
+            } catch (Exception e) { err = errText(e); }
+            final String fn = name, fe = err;
+            runOnUiThread(() -> { if (fn != null) setAttachment(fn); else toast("Couldn't attach photo: " + fe); });
+        }).start();
+    }
+
+    /** Saves a bitmap (max 1600 px) as JPEG in the media folder; returns the file name. */
+    private String saveScaled(Bitmap b) throws Exception {
+        int max = Math.max(b.getWidth(), b.getHeight());
+        if (max > 1600) {
+            float s = 1600f / max;
+            b = Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * s), Math.round(b.getHeight() * s), true);
+        }
+        String name = store.newMediaName(".jpg");
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        b.compress(Bitmap.CompressFormat.JPEG, 88, bo);
+        ChatStore.write(store.mediaFile(name), bo.toByteArray());
+        return name;
+    }
+
+    private void setAttachment(String name) {
+        pendingAttach = name;
+        attachPreview.removeAllViews();
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap b = ImageCache.decode(store.mediaFile(name).getAbsolutePath(), 200);
+        iv.setImageBitmap(b);
+        iv.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 4));
+        attachPreview.addView(iv, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        TextView x = metaLink("\u2715", v -> clearAttachment(true));
+        attachPreview.addView(x);
+        attachPreview.setVisibility(View.VISIBLE);
+        toast("Photo attached — pick a vision model if replies ignore it");
+    }
+
+    private void clearAttachment(boolean deleteFile) {
+        if (deleteFile && pendingAttach != null) store.mediaFile(pendingAttach).delete();
+        pendingAttach = null;
+        if (attachPreview != null) { attachPreview.removeAllViews(); attachPreview.setVisibility(View.GONE); }
+    }
+
+    private void handleIntent(Intent i) {
+        if (i == null) return;
+        String a = i.getAction();
+        if (Intent.ACTION_SEND.equals(a)) {
+            String type = i.getType() == null ? "" : i.getType();
+            final String text = i.getStringExtra(Intent.EXTRA_TEXT);
+            final Uri stream = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            pendingAction = "send";
+            final String subj = i.getStringExtra(Intent.EXTRA_SUBJECT);
+            sharedText = text != null ? text : subj;
+            sharedImage = type.startsWith("image/") ? stream : null;
+            if (type.startsWith("video/") && stream != null) { sharedMedia = new ArrayList<>(); sharedMedia.add(stream); }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(a)) {   // v0.5.0: several pictures / videos at once
+            ArrayList<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            pendingAction = "send";
+            sharedText = i.getStringExtra(Intent.EXTRA_TEXT);
+            sharedImage = null;
+            sharedMedia = l;
+        } else if (ACTION_NEW_CHAT.equals(a) || ACTION_TALK.equals(a) || ACTION_IMAGE.equals(a) || ACTION_MIC.equals(a) || ACTION_DIALOGUE.equals(a)) {
+            pendingAction = a;
+        } else return;
+        i.setAction(null); // don't repeat on rotation/recreate
+        if (!locked) runPendingAction();
+    }
+
+    private String sharedText;
+    private Uri sharedImage;
+    private ArrayList<Uri> sharedMedia;
+
+    private void runPendingAction() {
+        String a = pendingAction;
+        pendingAction = null;
+        if (a == null) return;
+        if ("send".equals(a)) {
+            if (busy) { toast("Shared content is in a new chat draft"); }
+            ChatStore.Chat c = (chat != null && chat.messages.isEmpty()) ? chat : store.create();
+            showChat(c);
+            if (sharedText != null) { input.setText(sharedText); input.setSelection(input.getText().length()); }
+            if (sharedImage != null) importImage(sharedImage);
+            if (sharedMedia != null) importMedia(sharedMedia);
+            sharedText = null; sharedImage = null; sharedMedia = null;
+        } else if (ACTION_NEW_CHAT.equals(a)) {
+            newChat();
+        } else if (ACTION_TALK.equals(a)) {
+            if (!talkActive) startTalk();
+        } else if (ACTION_IMAGE.equals(a)) {
+            input.requestFocus();
+            input.setHint("Describe an image, then tap the picture button");
+            toast("Describe the image, then tap the picture button");
+        } else if (ACTION_MIC.equals(a)) {
+            startVoiceInput();
+        } else if (ACTION_DIALOGUE.equals(a)) {
+            openDialogue();
+        }
+    }
+
+    // =====================================================================================
+    // Network + usage
+    // =====================================================================================
+
+    private void registerNetwork() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        try {
+            online = isOnline(cm);
+            updateOffline();
+            netCb = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { post(cm); }
+                @Override public void onLost(Network n) { post(cm); }
+                @Override public void onCapabilitiesChanged(Network n, NetworkCapabilities c) { post(cm); }
+            };
+            if (Build.VERSION.SDK_INT >= 24) cm.registerDefaultNetworkCallback(netCb);
+        } catch (Exception ignored) {}
+    }
+
+    private void post(ConnectivityManager cm) {
+        ui.post(() -> {
+            boolean was = online;
+            online = isOnline(cm);
+            updateOffline();
+            if (!was && online) warmUp();
+        });
+    }
+
+    private static boolean isOnline(ConnectivityManager cm) {
+        try {
+            Network n = cm.getActiveNetwork();
+            if (n == null) return false;
+            NetworkCapabilities c = cm.getNetworkCapabilities(n);
+            return c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception e) { return true; }
+    }
+
+    private void updateOffline() {
+        if (offlinePill != null) offlinePill.setVisibility(online ? View.GONE : View.VISIBLE);
+    }
+
+    private void refreshUsagePill() {
+        if (usagePill == null) return;
+        usagePill.setText(Usage.used(this) + "/" + Usage.limit(this));
+    }
+
+    private void refreshUsageAsync() {
+        refreshUsagePill();
+        final String key = prefs.getString("apiKey", "");
+        if (!trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)).contains("openrouter.ai")) { UsageWidget.updateAll(this); return; }
+        new Thread(() -> {
+            Usage.refresh(this, key);
+            runOnUiThread(() -> { refreshUsagePill(); UsageWidget.updateAll(this); });
+        }).start();
+    }
+
+    private void showUsage() {
+        int used = Usage.used(this), limit = Usage.limit(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        box.addView(dialogText("Free-model requests today: " + used + " of " + limit));
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(limit);
+        pb.setProgress(Math.min(used, limit));
+        pb.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(th.night ? c("#33FFFFFF") : c("#33A8842A")));
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14));
+        pp.setMargins(dp(20), dp(4), dp(20), dp(4));
+        box.addView(pb, pp);
+        box.addView(dialogText("Resets at 00:00 UTC (" + Usage.resetLocal() + " your time).\n" + Usage.creditsText(this)
+                + "\nThis app counted " + Usage.localCount(this) + " today; OpenRouter " + Usage.updatedText(this) + "."));
+        showThemed(themedDialog("Usage").setView(box)
+                .setPositiveButton("Refresh", (d, w) -> refreshUsageAsync())
+                .setNegativeButton("Close", null));
+    }
+
+    // =====================================================================================
+    // Themed dialogs
+    // =====================================================================================
+
+    private AlertDialog.Builder themedDialog(String titleText) {
+        TextView t = new TextView(this);
+        t.setText(titleText);
+        t.setTextColor(th.dialogAccent);
+        t.setTextSize(20);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(20), dp(16), dp(20), dp(4));
+        int style = th.night ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert;
+        return new AlertDialog.Builder(this, style).setCustomTitle(t);
+    }
+
+    private AlertDialog showThemed(AlertDialog.Builder b) {
+        final AlertDialog d = b.create();
+        d.setOnShowListener(x -> {
+            if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(th.dialogBg, c(GOLD), 14));
+            for (int w : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
+                Button btn = d.getButton(w);
+                if (btn != null) btn.setTextColor(th.dialogAccent);
+            }
+        });
+        d.show();
+        return d;
+    }
+
+    private TextView dialogText(String s) {
+        TextView m = new TextView(this);
+        m.setText(s);
+        m.setTextColor(th.dialogText);
+        m.setTextSize(15);
+        m.setPadding(dp(20), dp(8), dp(20), dp(8));
+        return m;
+    }
+
+    private void styleField(EditText e) {
+        e.setTextColor(th.dialogText);
+        e.setHintTextColor(th.night ? c("#B0B0B0") : th.hint);
+        e.setBackgroundTintList(ColorStateList.valueOf(c(GOLD)));
+    }
+
+    private EditText field(LinearLayout parent, String label, String value, boolean password) {
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextColor(th.dialogAccent);
+        l.setPadding(0, dp(10), 0, 0);
+        parent.addView(l);
+        EditText e = new EditText(this);
+        e.setText(value);
+        styleField(e);
+        e.setSingleLine(!label.startsWith("System"));
+        if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        parent.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return e;
+    }
+
+    private TextView section(LinearLayout parent, String title) {
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(th.dialogAccent);
+        t.setTypeface(serifSC);
+        t.setTextSize(19);
+        t.setPadding(0, dp(18), 0, dp(2));
+        parent.addView(t);
+        View line = new View(this);
+        line.setBackgroundColor(Color.argb(110, 212, 175, 55));
+        parent.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        return t;
+    }
+
+    private Button smallButton(LinearLayout parent, String label, View.OnClickListener l) {
+        Button b = goldButton(label);
+        b.setAllCaps(false);
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        pp.topMargin = dp(6);
+        parent.addView(b, pp);
+        return b;
+    }
+
+    // =====================================================================================
+    // Image generation (always confirmed with a price) + Wikimedia + fullscreen viewer
+    // =====================================================================================
+
+    interface ImageDone { void done(String fileName, String caption, String error); }
+
+    private String imageKey() {
+        String k = prefs.getString("imageApiKey", "");
+        return k.isEmpty() ? prefs.getString("apiKey", "") : k;
+    }
+
+    /** "~$0.04" from OpenRouter's public model list (cached). */
+    public String imagePriceLabel() {
+        if (imagePriceCache != null) return imagePriceCache;
+        new Thread(() -> { String p = fetchImagePrice(); if (p != null) imagePriceCache = p; }).start();
+        return "price shown before creating";
+    }
+
+    private String fetchImagePrice() {
+        try {
+            String base = trimBase(prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL));
+            if (!base.contains("openrouter.ai")) return null;
+            String model = prefs.getString("imageModel", DEFAULT_IMAGE_MODEL);
+            JSONArray d = Net.json("GET", base + "/models?output_modalities=image", null, null).getJSONArray("data");
+            for (int i = 0; i < d.length(); i++) {
+                JSONObject m = d.getJSONObject(i);
+                if (!model.equals(m.optString("id"))) continue;
+                JSONObject p = m.optJSONObject("pricing");
+                if (p == null) return null;
+                double perImg = p.optDouble("image_output", 0) * 1290 + p.optDouble("completion", 0) * 100 + p.optDouble("prompt", 0) * 100;
+                if (perImg <= 0) return "free";
+                return String.format(Locale.US, perImg < 0.01 ? "~$%.3f" : "~$%.2f", perImg);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void confirmImage(final String prompt, final Runnable go) {
+        if (LocalLlm.isLocal(prefs.getString("imageModel", DEFAULT_IMAGE_MODEL))) { addSystem("Pictures from an on-device model: not connected yet. Pick a cloud pictures model in Settings \u203a Pictures model.", null); return; }
+        if (imageKey().isEmpty()) { addSystem("No API key yet. Tap the gear icon to add one.", null); return; }
+        toast("Checking price…");
+        new Thread(() -> {
+            String p = fetchImagePrice();
+            if (p != null) imagePriceCache = p;
+            final String price = p;
+            runOnUiThread(() -> showThemed(themedDialog("Create this image?")
+                    .setView(dialogText("Prompt: " + prompt + "\n\nModel: " + prefs.getString("imageModel", DEFAULT_IMAGE_MODEL)
+                            + "\nPrice: " + (price != null ? price + " per image (estimate)" : "unknown, check your provider")
+                            + "\n\nCharged to your account when the image is made."))
+                    .setPositiveButton("Create image", (d, w) -> go.run())
+                    .setNegativeButton("Cancel", null)));
+        }).start();
+    }
+
+    private void generateImage(final String prompt, final ImageDone cb) {
+        final String key = imageKey();
+        final String base = prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL);
+        final String model = prefs.getString("imageModel", DEFAULT_IMAGE_MODEL);
+        new Thread(() -> {
+            String name = null, caption = null; String error = null;
+            try {
+                JSONArray arr = new JSONArray().put(new JSONObject().put("role", "user").put("content", prompt));
+                JSONObject body = new JSONObject().put("model", model).put("messages", arr)
+                        .put("modalities", new JSONArray().put("image").put("text")).put("stream", false);
+                if (trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
+                    body.put("provider", new JSONObject().put("data_collection", "deny"));
+                JSONObject j = Net.json("POST", endpoint(base), key, body);
+                JSONObject message = j.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
+                caption = message.optString("content", "");
+                JSONArray images = message.optJSONArray("images");
+                if (images == null || images.length() == 0)
+                    throw new Exception("No image returned" + (caption.isEmpty() || "null".equals(caption) ? "" : ": " + caption));
+                JSONObject first = images.getJSONObject(0);
+                JSONObject iu = first.optJSONObject("image_url");
+                String url = iu != null ? iu.optString("url", "") : first.optString("url", "");
+                byte[] data = decodeImageUrl(url);
+                Bitmap test = BitmapFactory.decodeByteArray(data, 0, data.length);
+                if (test == null) throw new Exception("could not decode image");
+                name = store.newMediaName(isJpeg(data) ? ".jpg" : ".png");
+                ChatStore.write(store.mediaFile(name), data);
+            } catch (Exception ex) { error = ex instanceof Net.HttpError ? friendly(ex) : errText(ex); }
+            final String n = name, cpt = caption, e = error;
+            runOnUiThread(() -> cb.done(n, cpt, e));
+        }).start();
+    }
+
+    private void onImage() {
+        if (busy) return;
+        final String prompt = input.getText().toString().trim();
+        if (prompt.isEmpty()) { toast("Type an image prompt first"); input.requestFocus(); return; }
+        confirmImage(prompt, () -> {
+            if (busy) return;
+            input.setText("");
+            input.setHint("Ask anything...");
+            final ChatStore.Chat owner = chat;
+            ChatStore.Message um = new ChatStore.Message("user", "[image] " + prompt);
+            chat.messages.add(um);
+            addMessageView(um, true);
+            final TextView pending = addStatus("Creating image…");
+            setBusy(true);
+            generateImage(prompt, (name, caption, err) -> {
+                setBusy(false);
+                messageList.removeView(pending);
+                if (name != null) {
+                    ChatStore.Message im = new ChatStore.Message("image", prompt);
+                    im.media = name;
+                    owner.messages.add(im);
+                    if (chat == owner) addMessageView(im, true);
+                    if (caption != null && !caption.trim().isEmpty() && !"null".equals(caption)) {
+                        ChatStore.Message cm = new ChatStore.Message("assistant", caption.trim());
+                        cm.model = prefs.getString("imageModel", DEFAULT_IMAGE_MODEL);
+                        owner.messages.add(cm);
+                        if (chat == owner) addMessageView(cm, true);
+                    }
+                    owner.updated = System.currentTimeMillis();
+                    store.save(owner);
+                    scrollDown(true);
+                    refreshUsageAsync();
+                } else {
+                    store.save(owner);
+                    addSystem("Image error: " + err, null);
+                }
+            });
+        });
+    }
+
+    /** "Generate image" chip under an [[image: …]] idea. Never automatic: always asks with a price first. */
+    public void imageChip(final ChatStore.Message m, final String desc, final LinearLayout slot, final View btn) {
+        String done = m.extra.optString("gen:" + desc, "");
+        if (!done.isEmpty() && store.mediaFile(done).exists()) { showFileInSlot(slot, done, desc); return; }
+        if (busy) { toast("Wait for the current reply"); return; }
+        final ChatStore.Chat owner = chat;
+        confirmImage(desc, () -> {
+            btn.setEnabled(false);
+            btn.setAlpha(0.5f);
+            final TextView status = Reply.chip(this, th, "Creating image…");
+            slot.addView(status);
+            generateImage(desc, (name, caption, err) -> {
+                slot.removeView(status);
+                btn.setEnabled(true);
+                btn.setAlpha(1f);
+                if (name != null) {
+                    try { m.extra.put("gen:" + desc, name); } catch (Exception ignored) {}
+                    store.save(owner);
+                    showFileInSlot(slot, name, desc);
+                    refreshUsageAsync();
+                } else addSystem("Image error: " + err, null);
+            });
+        });
+    }
+
+    private void showFileInSlot(LinearLayout slot, final String name, final String caption) {
+        final File f = store.mediaFile(name);
+        Bitmap b = ImageCache.decode(f.getAbsolutePath(), 1200);
+        if (b == null) return;
+        slot.removeAllViews();
+        ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setImageBitmap(b);
+        iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), 2048), caption));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        slot.addView(iv, lp);
+    }
+
+    /** Free option: first matching photo from Wikimedia Commons, with its licence and author. */
+    public void wikimedia(final ChatStore.Message m, final String desc, final LinearLayout slot) {
+        JSONObject saved = m.extra.optJSONObject("wm:" + desc);
+        if (saved != null) { showWikimedia(slot, saved); return; }
+        final ChatStore.Chat owner = chat;
+        final TextView status = Reply.chip(this, th, "Searching Wikimedia Commons…");
+        slot.removeAllViews();
+        slot.addView(status);
+        new Thread(() -> {
+            JSONObject found = null; String err = null;
+            try {
+                String q = Uri.encode(desc + " filetype:bitmap");
+                String url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=8"
+                        + "&prop=imageinfo&iiprop=url%7Cextmetadata&iiurlwidth=900&gsrsearch=" + q;
+                Net.PURPOSE.set("webimage");
+                JSONObject j;
+                try { j = Net.json("GET", url, null, null); } finally { Net.PURPOSE.remove(); }
+                JSONObject pages = j.optJSONObject("query") == null ? null : j.getJSONObject("query").optJSONObject("pages");
+                if (pages != null) {
+                    List<JSONObject> list = new ArrayList<>();
+                    Iterator<String> it = pages.keys();
+                    while (it.hasNext()) list.add(pages.getJSONObject(it.next()));
+                    Collections.sort(list, (a, b) -> Integer.compare(a.optInt("index", 99), b.optInt("index", 99)));
+                    for (JSONObject p : list) {
+                        JSONArray ii = p.optJSONArray("imageinfo");
+                        if (ii == null || ii.length() == 0) continue;
+                        JSONObject info = ii.getJSONObject(0);
+                        String thumb = info.optString("thumburl", "");
+                        if (thumb.isEmpty()) continue;
+                        JSONObject meta = info.optJSONObject("extmetadata");
+                        String lic = meta != null && meta.optJSONObject("LicenseShortName") != null ? meta.getJSONObject("LicenseShortName").optString("value") : "";
+                        String artist = meta != null && meta.optJSONObject("Artist") != null ? meta.getJSONObject("Artist").optString("value") : "";
+                        artist = artist.replaceAll("<[^>]*>", "").trim();
+                        String title = p.optString("title", "").replaceFirst("^File:", "").replaceAll("\\.[A-Za-z]{3,4}$", "");
+                        found = new JSONObject().put("thumb", thumb).put("title", title).put("license", lic)
+                                .put("artist", artist).put("page", info.optString("descriptionurl", ""));
+                        break;
+                    }
+                }
+                if (found == null) err = "No free photo found for \"" + desc + "\".";
+            } catch (Exception e) { err = "Wikimedia search failed: " + friendly(e); }
+            final JSONObject res = found; final String fe = err;
+            runOnUiThread(() -> {
+                slot.removeView(status);
+                if (res != null) {
+                    try { m.extra.put("wm:" + desc, res); } catch (Exception ignored) {}
+                    store.save(owner);
+                    showWikimedia(slot, res);
+                } else {
+                    slot.addView(Reply.chip(this, th, fe));
+                }
+            });
+        }).start();
+    }
+
+    private void showWikimedia(final LinearLayout slot, final JSONObject r) {
+        slot.removeAllViews();
+        final ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setMaxHeight(dp(320));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        slot.addView(iv, lp);
+        final TextView cap = new TextView(this);
+        String artist = r.optString("artist");
+        if (artist.length() > 60) artist = artist.substring(0, 59) + "…";
+        final String credit = r.optString("title") + "  ·  " + (r.optString("license").isEmpty() ? "see licence" : r.optString("license"))
+                + (artist.isEmpty() ? "" : "  ·  " + artist) + "  ·  Wikimedia Commons";
+        cap.setText("loading…");
+        cap.setTextColor(th.asstText);
+        cap.setTextSize(11);
+        slot.addView(cap);
+        final String page = r.optString("page");
+        cap.setOnClickListener(v -> {
+            if (page.isEmpty()) return;
+            keepUnlockedOnce = true;
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page))); } catch (Exception e) { keepUnlockedOnce = false; }
+        });
+        ImageCache.load(this, r.optString("thumb"), (b, err) -> {
+            if (b != null) {
+                iv.setImageBitmap(b);
+                cap.setText(credit + "  ·  tap caption for source");
+                iv.setOnClickListener(v -> openImage(b, credit));
+            } else cap.setText("Photo could not be loaded (" + err + ")");
+        });
+    }
+
+    /** Full-screen viewer with Save and Share. */
+    public void openImage(final Bitmap b, final String caption) {
+        if (b == null) { toast("Image not available"); return; }
+        final Dialog d = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(Color.BLACK);
+        ImageView iv = new ImageView(this);
+        iv.setImageBitmap(b);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setOnClickListener(v -> d.dismiss());
+        f.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(16));
+        bar.setBackgroundColor(Color.argb(150, 0, 0, 0));
+        TextView cap = new TextView(this);
+        cap.setText(caption == null ? "" : caption);
+        cap.setTextColor(Color.WHITE);
+        cap.setTextSize(12);
+        cap.setMaxLines(3);
+        bar.addView(cap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button save = goldButton("Save");
+        save.setOnClickListener(v -> saveBitmap(b, false));
+        bar.addView(save, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        if (Build.VERSION.SDK_INT >= 29) {
+            Button share = goldButton("Share");
+            share.setOnClickListener(v -> saveBitmap(b, true));
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+            sp.leftMargin = dp(8);
+            bar.addView(share, sp);
+        }
+        f.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        d.setContentView(f);
+        if (d.getWindow() != null) d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        d.show();
+    }
+
+    private void saveBitmap(final Bitmap b, final boolean share) {
+        new Thread(() -> {
+            try {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                b.compress(Bitmap.CompressFormat.PNG, 100, bo);
+                final Uri uri = publishMedia(new ByteArrayInputStream(bo.toByteArray()), "image/png");
+                runOnUiThread(() -> {
+                    if (share && uri != null) { ArrayList<Uri> l = new ArrayList<>(); l.add(uri); shareUris(l, "image/png"); }
+                    else toast("Saved to " + mediaLabel(false));
+                });
+            } catch (Exception e) { final String er = errText(e); runOnUiThread(() -> toast("Save error: " + er)); }
+        }).start();
+    }
+
+    private static byte[] decodeImageUrl(String url) throws Exception {
+        if (url.startsWith("data:")) {
+            int comma = url.indexOf(',');
+            if (comma < 0) throw new Exception("Bad image data URL");
+            return Base64.decode(url.substring(comma + 1), Base64.DEFAULT);
+        }
+        if (url.startsWith("http")) {
+            File tmp = File.createTempFile("img", ".bin");
+            try { Net.download(url, null, tmp, 20L * 1024 * 1024); return ChatStore.read(tmp); } finally { tmp.delete(); }
+        }
+        throw new Exception("Unrecognized image URL");
+    }
+
+    private static boolean isJpeg(byte[] b) { return b != null && b.length > 2 && (b[0] & 0xff) == 0xFF && (b[1] & 0xff) == 0xD8; }
+    private static String stamp() { return new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()); }
+
+    // =====================================================================================
+    // Video generation (OpenRouter /videos: price confirm, submit, poll, download)
+    // =====================================================================================
+
+    private String videoKey(String base) {
+        String k = prefs.getString("videoApiKey", "");
+        if (k.isEmpty() && base.contains("openrouter.ai")) k = prefs.getString("apiKey", "");
+        return k;
+    }
+
+    private void onVideo() {
+        final String prompt = input.getText().toString().trim();
+        if (prompt.isEmpty()) { toast("Type a video prompt first"); return; }
+        if (videoRunning) { toast("A video is already being made"); return; }
+        final String base = trimBase(prefs.getString("videoBaseUrl", DEFAULT_VIDEO_BASE_URL));
+        final String key = videoKey(base);
+        if (key.isEmpty()) { addSystem("No video API key. Tap the gear icon.", null); return; }
+        final String model = prefs.getString("videoModel", DEFAULT_VIDEO_MODEL);
+        if (model == null || model.trim().isEmpty() || RetiredVendor.isVideoModel(model)) {
+            addSystem("Video generation is opt-in: pick a video model in Settings first. OpenRouter listed no free video model (catalog checked 29 Nov 2026). Each clip still shows the price and asks before anything is made.", null);
+            return;
+        }
+        if (LocalLlm.isLocal(model)) { addSystem("Video from an on-device model: not connected yet. Pick a cloud video model in Settings \u203a Video model.", null); return; }
+        int s;
+        try { s = Integer.parseInt(prefs.getString("videoSeconds", DEFAULT_VIDEO_SECONDS)); } catch (Exception e) { s = 5; }
+        final int secs = s;
+        final String res = prefs.getString("videoRes", DEFAULT_VIDEO_RES);
+        final String aspect = prefs.getString("videoAspect", DEFAULT_VIDEO_ASPECT);
+        toast("Checking price…");
+        new Thread(() -> {
+            final String price = estimateVideoPrice(base, model, secs, res);
+            runOnUiThread(() -> {
+                String body = "Prompt: " + prompt + "\n\nModel: " + model + "\nLength: " + secs + " s, " + res + ", " + aspect
+                        + "\n\nPrice: " + (price != null ? price : "price unknown, check provider")
+                        + "\n\nCharged to your account when the clip is made.";
+                showThemed(themedDialog("Make this video?").setView(dialogText(body))
+                        .setPositiveButton("Make video", (d, w) -> startVideo(prompt, base, key, model, secs, res, aspect))
+                        .setNegativeButton("Cancel", null));
+            });
+        }).start();
+    }
+
+    /** Estimate from the provider's public model list (no key, no charge). */
+    private static JSONArray videoModelsCache;
+    private static long videoModelsCacheAt;
+    private static String estimateVideoPrice(String base, String model, int secs, String res) {
+        try {
+            if (!base.contains("openrouter.ai")) return null;
+            JSONArray data = videoModelsCache;
+            if (data == null || System.currentTimeMillis() - videoModelsCacheAt > 10 * 60 * 1000L) {
+                data = Net.json("GET", base + "/videos/models", null, null).getJSONArray("data");
+                videoModelsCache = data;
+                videoModelsCacheAt = System.currentTimeMillis();
+            }
+            for (int i = 0; i < data.length(); i++) {
+                JSONObject m = data.getJSONObject(i);
+                if (!model.equals(m.optString("id")) && !model.equals(m.optString("canonical_slug"))) continue;
+                JSONObject p = m.optJSONObject("pricing_skus");
+                if (p == null) return null;
+                double matched = -1, generic = -1;
+                Iterator<String> it = p.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    String lk = k.toLowerCase(Locale.US);
+                    if (lk.contains("input") || lk.contains("image_to_video") || lk.contains("reference") || lk.startsWith("long_")) continue;
+                    if (!lk.contains("second")) continue;
+                    double v;
+                    try { v = Double.parseDouble(p.getString(k)); } catch (Exception e) { continue; }
+                    if (lk.startsWith("cents")) v = v / 100.0;
+                    boolean hasRes = lk.matches(".*_(\\d+p|\\d+k)$");
+                    if (lk.endsWith("_" + res.toLowerCase(Locale.US))) matched = Math.max(matched, v);
+                    else if (!hasRes) generic = Math.max(generic, v);
+                }
+                double rate = matched >= 0 ? matched : generic;
+                if (rate < 0) return null;
+                return String.format(Locale.US, "$%.2f estimate (%d s at $%.4f/s, %s)", rate * secs, secs, rate, res);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private void startVideo(final String prompt, final String base, final String key, final String model,
+                            final int secs, final String res, final String aspect) {
+        if (videoRunning) return;
+        videoRunning = true;
+        input.setText("");
+        final ChatStore.Chat owner = chat;
+        ChatStore.Message um = new ChatStore.Message("user", "[video] " + prompt);
+        chat.messages.add(um);
+        addMessageView(um, true);
+        store.save(chat);
+        final TextView status = addStatus("Creating video… 0:00");
+        final long t0 = System.currentTimeMillis();
+        final Runnable tick = new Runnable() {
+            @Override public void run() {
+                if (!videoRunning) return;
+                long s = (System.currentTimeMillis() - t0) / 1000;
+                status.setText(String.format(Locale.US, "Creating video… %d:%02d", s / 60, s % 60));
+                ui.postDelayed(this, 1000);
+            }
+        };
+        ui.post(tick);
+        new Thread(() -> {
+            String name = null; String error = null;
+            try {
+                JSONObject req = new JSONObject().put("model", model).put("prompt", prompt)
+                        .put("duration", secs).put("resolution", res).put("aspect_ratio", aspect);
+                JSONObject job = Net.json("POST", base + "/videos", key, req);
+                String id = job.getString("id");
+                long deadline = System.currentTimeMillis() + 5 * 60 * 1000L;
+                JSONObject st = job;
+                while (true) {
+                    String s = st.optString("status", "");
+                    if ("completed".equals(s)) break;
+                    if ("failed".equals(s) || "cancelled".equals(s) || "expired".equals(s))
+                        throw new Exception("Video " + s + (st.has("error") ? ": " + st.optString("error") : ""));
+                    if (System.currentTimeMillis() > deadline)
+                        throw new Exception("Timed out after 5 min (job " + id + "). It may still finish and be billed on the provider side.");
+                    Thread.sleep(5000);
+                    st = Net.json("GET", base + "/videos/" + id, key, null);
+                }
+                name = store.newMediaName(".mp4");
+                File out = store.mediaFile(name);
+                try { Net.download(base + "/videos/" + id + "/content?index=0", key, out, 0); }
+                catch (Exception first) {
+                    JSONArray urls = st.optJSONArray("urls");
+                    if (urls != null && urls.length() > 0) Net.download(urls.getString(0), null, out, 0); else throw first;
+                }
+                if (out.length() == 0) throw new Exception("empty download");
+            } catch (Exception ex) { error = ex instanceof Net.HttpError ? friendly(ex) : errText(ex); name = error == null ? name : null; }
+            final String n = name; final String e = error;
+            runOnUiThread(() -> {
+                videoRunning = false;
+                ui.removeCallbacks(tick);
+                messageList.removeView(status);
+                if (e == null && n != null) {
+                    ChatStore.Message m = new ChatStore.Message("video", prompt);
+                    m.media = n;
+                    owner.messages.add(m);
+                    owner.updated = System.currentTimeMillis();
+                    store.save(owner);
+                    if (chat == owner) { addMessageView(m, true); scrollDown(true); }
+                } else {
+                    addSystem("Video error: " + e, null);
+                }
+                refreshUsageAsync();
+            });
+        }).start();
+    }
+
+    // =====================================================================================
+    // Downloads
+    // =====================================================================================
+
+    private static String downloadsLabel() { return Build.VERSION.SDK_INT >= 29 ? "Download/GreatSourceAI" : "the app's Downloads folder"; }
+
+    /** Android 10+: public Downloads/GreatSourceAI. Android 7-9: the app's own Downloads folder. */
+    private Uri writeDownloadUri(String name, String mime, byte[] data) throws Exception {
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/GreatSourceAI");
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) throw new Exception("Could not create " + name);
+            try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os == null) throw new Exception("Could not open " + name);
+                os.write(data);
+            }
+            return uri;
+        } else {
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir == null) dir = getFilesDir();
+            dir.mkdirs();
+            try (FileOutputStream fo = new FileOutputStream(new File(dir, name))) { fo.write(data); }
+            return null;
+        }
+    }
+
+    private void saveMedia(File f, String mime, String ext) {
+        routeFiles(Collections.singletonList(f), false);
+    }
+
+    // =====================================================================================
+    // v0.5.0 media routing (free): local copy in Pictures/GreatSourceAI or Movies/GreatSourceAI via MediaStore,
+    // and the Android share sheet (ACTION_SEND / ACTION_SEND_MULTIPLE) to any app on the tablet. No in-app cloud upload.
+    // =====================================================================================
+    static final String MEDIA_FOLDER = "GreatSourceAI";
+
+    private static String mediaLabel(boolean video) {
+        return Build.VERSION.SDK_INT >= 29 ? (video ? "Movies/" : "Pictures/") + MEDIA_FOLDER : "the app's own folder";
+    }
+
+    private static String extFor(String mime) {
+        switch (mime) {
+            case "image/png": return ".png";
+            case "image/webp": return ".webp";
+            case "image/gif": return ".gif";
+            case "image/jpeg": return ".jpg";
+            case "video/webm": return ".webm";
+            case "video/3gpp": return ".3gp";
+            case "video/x-matroska": return ".mkv";
+            case "video/quicktime": return ".mov";
+            default: return mime.startsWith("video/") ? ".mp4" : mime.startsWith("image/") ? ".jpg" : ".bin";
+        }
+    }
+
+    /** Mime type from the file name, else from the first bytes. */
+    private static String mimeFor(File f) {
+        String l = f.getName().toLowerCase(Locale.US);
+        if (l.endsWith(".png")) return "image/png";
+        if (l.endsWith(".webp")) return "image/webp";
+        if (l.endsWith(".gif")) return "image/gif";
+        if (l.endsWith(".jpg") || l.endsWith(".jpeg")) return "image/jpeg";
+        if (l.endsWith(".mp4") || l.endsWith(".m4v")) return "video/mp4";
+        if (l.endsWith(".webm")) return "video/webm";
+        if (l.endsWith(".3gp")) return "video/3gpp";
+        if (l.endsWith(".mkv")) return "video/x-matroska";
+        if (l.endsWith(".mov")) return "video/quicktime";
+        byte[] h = new byte[16]; int n = 0;
+        try (FileInputStream in = new FileInputStream(f)) { n = in.read(h); } catch (Exception ignored) {}
+        if (n >= 8 && (h[0] & 0xFF) == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return "image/png";
+        if (n >= 3 && (h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8) return "image/jpeg";
+        if (n >= 12 && h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F' && h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P') return "image/webp";
+        if (n >= 6 && h[0] == 'G' && h[1] == 'I' && h[2] == 'F') return "image/gif";
+        if (n >= 8 && h[4] == 'f' && h[5] == 't' && h[6] == 'y' && h[7] == 'p') return "video/mp4";
+        if (n >= 4 && (h[0] & 0xFF) == 0x1A && (h[1] & 0xFF) == 0x45 && (h[2] & 0xFF) == 0xDF && (h[3] & 0xFF) == 0xA3) return "video/webm";
+        return "application/octet-stream";
+    }
+
+    /** Copies media into Pictures/GreatSourceAI (images) or Movies/GreatSourceAI (videos). Returns a content:// Uri
+     *  other apps can read (Android 10+), or null on older Android (then it is kept in the app's own folder). */
+    private Uri publishMedia(InputStream in, String mime) throws Exception {
+        boolean video = mime.startsWith("video/");
+        String name = "GreatSourceAI-" + stamp() + "-" + Integer.toHexString((int) (System.nanoTime() & 0xFFFFF)) + extFor(mime);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, (video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES) + "/" + MEDIA_FOLDER);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri coll = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                Uri uri = getContentResolver().insert(coll, cv);
+                if (uri == null) throw new Exception("Could not create " + name);
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new Exception("Could not open " + name);
+                    byte[] buf = new byte[65536]; int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                } catch (Exception e) {
+                    try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) {}
+                    throw e;
+                }
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(uri, done, null, null);
+                return uri;
+            }
+            File dir = getExternalFilesDir(video ? Environment.DIRECTORY_MOVIES : Environment.DIRECTORY_PICTURES);
+            if (dir == null) dir = getFilesDir();
+            dir.mkdirs();
+            try (FileOutputStream fo = new FileOutputStream(new File(dir, name))) {
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) fo.write(buf, 0, n);
+            }
+            return null;
+        } finally { try { in.close(); } catch (Exception ignored) {} }
+    }
+
+    /** Opens the Android share sheet for one or more media Uris. */
+    private void shareUris(ArrayList<Uri> uris, String mime) {
+        if (uris.isEmpty()) { toast("Nothing to share"); return; }
+        Intent i;
+        if (uris.size() == 1) { i = new Intent(Intent.ACTION_SEND); i.putExtra(Intent.EXTRA_STREAM, uris.get(0)); }
+        else { i = new Intent(Intent.ACTION_SEND_MULTIPLE); i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris); }
+        i.setType(mime);
+        ClipData cd = ClipData.newRawUri("", uris.get(0));
+        for (int k = 1; k < uris.size(); k++) cd.addItem(new ClipData.Item(uris.get(k)));
+        i.setClipData(cd);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        keepUnlockedOnce = true;
+        try { startActivity(Intent.createChooser(i, uris.size() == 1 ? "Send to\u2026" : "Send " + uris.size() + " files to\u2026")); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("No app to share with"); }
+    }
+
+    /** Saves chat media files to Pictures/Movies GreatSourceAI, then optionally opens the share sheet. */
+    private void routeFiles(final List<File> files, final boolean share) {
+        if (share && Build.VERSION.SDK_INT < 29) { toast("Sharing pictures and videos needs Android 10 or newer"); return; }
+        toast(share ? "Preparing to share\u2026" : "Saving\u2026");
+        new Thread(() -> {
+            final ArrayList<Uri> uris = new ArrayList<>();
+            String err = null, single = null;
+            boolean anyVideo = false, anyImage = false;
+            int saved = 0;
+            for (File f : files) {
+                try {
+                    if (f == null || !f.exists()) continue;
+                    if (f.length() > 500L * 1024 * 1024) throw new Exception(f.getName() + " is too large");
+                    String mime = mimeFor(f);
+                    if (!mime.startsWith("image/") && !mime.startsWith("video/")) continue;
+                    if (mime.startsWith("video/")) anyVideo = true; else anyImage = true;
+                    Uri u = publishMedia(new FileInputStream(f), mime);
+                    saved++;
+                    single = mime;
+                    if (u != null) uris.add(u);
+                } catch (Exception e) { err = errText(e); }
+            }
+            final String fe = err, one = single;
+            final int n = saved;
+            final boolean v = anyVideo, im = anyImage;
+            runOnUiThread(() -> {
+                if (fe != null) addSystem("Save error: " + fe, null);
+                if (n == 0) { if (fe == null) toast("No pictures or videos to save"); return; }
+                if (share) shareUris(uris, uris.size() == 1 ? one : (v && im ? "*/*" : v ? "video/*" : "image/*"));
+                else toast((n == 1 ? "Saved to " : "Saved " + n + " files to ") + (v && im ? "Pictures and Movies/" + MEDIA_FOLDER : mediaLabel(v)));
+            });
+        }).start();
+    }
+
+    /** Save + Share buttons for a picture or video in the chat. */
+    private void addMediaButtons(LinearLayout row, final File f, boolean video) {
+        Button save = goldButton("Save");
+        save.setContentDescription(video ? "Save video to " + mediaLabel(true) : "Save picture to " + mediaLabel(false));
+        save.setOnClickListener(v -> { haptic(v); routeFiles(Collections.singletonList(f), false); });
+        LinearLayout.LayoutParams p1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        p1.leftMargin = dp(8);
+        row.addView(save, p1);
+        if (Build.VERSION.SDK_INT >= 29) {
+            Button share = goldButton("Share");
+            share.setContentDescription(video ? "Share video with another app" : "Share picture with another app");
+            share.setOnClickListener(v -> { haptic(v); routeFiles(Collections.singletonList(f), true); });
+            LinearLayout.LayoutParams p2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+            p2.leftMargin = dp(8);
+            row.addView(share, p2);
+        }
+    }
+
+    /** Overflow: share every picture and video in the current chat at once. */
+    private void shareAllMedia() {
+        if (chat == null) return;
+        List<File> files = new ArrayList<>();
+        for (ChatStore.Message m : chat.messages) {
+            if (("image".equals(m.role) || "video".equals(m.role)) && m.media != null) files.add(store.mediaFile(m.media));
+            if (m.attach != null) files.add(store.mediaFile(m.attach));
+        }
+        if (files.isEmpty()) { toast("No pictures or videos in this chat"); return; }
+        routeFiles(files, true);
+    }
+
+    /** Pictures / videos shared INTO the app (one video, or several files): each becomes a message with Save / Share. */
+    private void importMedia(final List<Uri> uris) {
+        final ChatStore.Chat owner = chat;
+        if (owner == null || uris == null || uris.isEmpty()) return;
+        new Thread(() -> {
+            final List<ChatStore.Message> added = new ArrayList<>();
+            String err = null;
+            for (Uri u : uris) {
+                if (u == null) continue;
+                try {
+                    String mime = getContentResolver().getType(u);
+                    if (mime == null) mime = "";
+                    boolean video = mime.startsWith("video/");
+                    if (!video && !mime.startsWith("image/")) continue;
+                    long cap = video ? 500L * 1024 * 1024 : 25L * 1024 * 1024;
+                    String name = store.newMediaName(extFor(mime));
+                    File out = store.mediaFile(name);
+                    try (InputStream is = getContentResolver().openInputStream(u); FileOutputStream fo = new FileOutputStream(out)) {
+                        if (is == null) throw new Exception("could not open a shared file");
+                        byte[] buf = new byte[65536]; int n; long total = 0;
+                        while ((n = is.read(buf)) > 0) { total += n; if (total > cap) throw new Exception("a shared file is too large"); fo.write(buf, 0, n); }
+                    } catch (Exception e) { out.delete(); throw e; }
+                    ChatStore.Message m = new ChatStore.Message(video ? "video" : "image", video ? "Shared video" : "Shared picture");
+                    m.media = name;
+                    added.add(m);
+                } catch (Exception e) { err = errText(e); }
+            }
+            final String fe = err;
+            runOnUiThread(() -> {
+                for (ChatStore.Message m : added) {
+                    owner.messages.add(m);
+                    if (chat == owner) addMessageView(m, true);
+                }
+                if (!added.isEmpty()) {
+                    owner.updated = System.currentTimeMillis();
+                    try { store.save(owner); } catch (Exception ignored) {}
+                    if (chat == owner) scrollDown(true);
+                    toast(added.size() == 1 ? "Added 1 shared file: use Save or Share under it" : "Added " + added.size() + " shared files: use Save or Share under each");
+                }
+                if (fe != null) addSystem("Couldn't add a shared file: " + fe, null);
+            });
+        }).start();
+    }
+
+    // =====================================================================================
+    // Voice input, Talk mode, speech output
+    // =====================================================================================
+
+    private void startVoiceInput() {
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        if (NetPolicy.privateMode()) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);   // v4.6 Private mode: on-device recognition
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask the Great Source");
+        keepUnlockedOnce = true;
+        try { startActivityForResult(i, REQ_VOICE); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("Voice input is not available on this device"); }
+    }
+
+    private View buildTalkPanel() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.HORIZONTAL);
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        p.setBackground(rounded(th.night ? c("#E6000000") : c("#F7FFFDF8"), c(GOLD), 18));
+        p.setPadding(dp(14), dp(8), dp(8), dp(8));
+        p.setElevation(dp(6));
+        TextView orb = new TextView(this);
+        orb.setText("\u25C9");
+        orb.setTextSize(22);
+        orb.setTextColor(c(GOLD));
+        p.addView(orb);
+        talkState = new TextView(this);
+        talkState.setTextColor(th.night ? Color.WHITE : th.fieldText);
+        talkState.setTextSize(16);
+        talkState.setTypeface(Typeface.DEFAULT_BOLD);
+        talkState.setPadding(dp(10), 0, dp(10), 0);
+        p.addView(talkState, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        Button stop = goldButton("STOP");
+        stop.setOnClickListener(v -> stopTalk());
+        p.addView(stop, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
+        p.setVisibility(View.GONE);
+        p.setTag(orb);
+        return p;
+    }
+
+    private void setTalkState(String s, boolean pulse) {
+        if (talkState == null) return;
+        talkState.setText(s);
+        View orb = (View) talkPanel.getTag();
+        orb.animate().cancel();
+        orb.setAlpha(1f);
+        if (pulse) orb.animate().alpha(0.3f).setDuration(600).withEndAction(() -> { if (talkActive) setTalkState(talkState.getText().toString(), talkState.getText().toString().startsWith("Listening")); }).start();
+    }
+
+    private int talkMisses = 0;
+
+    private void startTalk() {
+        if (locked) { pendingAction = ACTION_TALK; return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { toast("Speech recognition is not available on this device"); return; }
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            keepUnlockedOnce = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM_AUDIO);
+            return;
+        }
+        talkActive = true;
+        talkMisses = 0;
+        talkPanel.setVisibility(View.VISIBLE);
+        talkPanel.bringToFront();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (continuousMic() && listener != null) {
+            // v4.4: buffered pause detection, the mic stays open until STOP
+            listenOwner = OWNER_TALK;
+            listener.setSilenceMs(pauseMs());
+            listener.setSilenceBeep(prefs.getBoolean("muteBeep", true));
+            setTalkState("Listening…", true);
+            listener.start();
+            return;
+        }
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle b) { setTalkState("Listening…", true); }
+                @Override public void onBeginningOfSpeech() { setTalkState("Listening…", true); }
+                @Override public void onRmsChanged(float v) {}
+                @Override public void onBufferReceived(byte[] b) {}
+                @Override public void onEndOfSpeech() { setTalkState("Thinking…", false); }
+                @Override public void onError(int error) {
+                    if (!talkActive) return;
+                    boolean silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                    if (silence && ++talkMisses < 4) { ui.postDelayed(MainActivity.this::talkListen, 300); return; }
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) { ui.postDelayed(MainActivity.this::talkListen, 800); return; }
+                    stopTalk();
+                    toast(silence ? "Talk mode stopped: didn't hear anything" : "Talk mode stopped (speech error " + error + ")");
+                }
+                @Override public void onResults(Bundle b) {
+                    if (!talkActive) return;
+                    ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    String said = r == null || r.isEmpty() ? "" : r.get(0).trim();
+                    if (said.isEmpty()) { talkListen(); return; }
+                    talkMisses = 0;
+                    submitUserMessage(said, SRC_TALK);
+                }
+                @Override public void onPartialResults(Bundle b) {
+                    ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (r != null && !r.isEmpty() && !r.get(0).isEmpty()) setTalkState("\u201C" + r.get(0) + "\u201D", false);
+                }
+                @Override public void onEvent(int t, Bundle b) {}
+            });
+        }
+        talkListen();
+    }
+
+    private void talkListen() {
+        if (!talkActive) return;
+        if (listenOwner == OWNER_TALK && listener != null) {
+            if (busy) { setTalkState("Thinking…", false); return; }
+            setTalkState("Listening…", true);
+            listener.resume();
+            return;
+        }
+        if (recognizer == null) return;
+        if (busy) { setTalkState("Thinking…", false); return; }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        if (NetPolicy.privateMode()) i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);   // v4.6 Private mode: on-device recognition
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        setTalkState("Listening…", true);
+        try { recognizer.startListening(i); } catch (Exception e) { stopTalk(); toast("Couldn't start listening"); }
+    }
+
+    private void talkListenAgain() { if (talkActive) ui.postDelayed(this::talkListen, 250); }
+
+    private void stopTalk() {
+        boolean was = talkActive;
+        talkActive = false;
+        if (recognizer != null) try { recognizer.cancel(); } catch (Exception ignored) {}
+        if (listenOwner == OWNER_TALK && listener != null) { listener.stop(); listenOwner = OWNER_NONE; }
+        if (talkPanel != null) talkPanel.setVisibility(View.GONE);
+        if (!dialogueActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (was) stopSpeaking();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        keepUnlockedOnce = false;
+        if (requestCode == REQ_PERM_AUDIO) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) startTalk();
+            else toast("Talk mode needs microphone permission");
+        } else if (requestCode == REQ_PERM_DIALOGUE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) openDialogue();
+            else toast("Open Dialogue needs microphone permission");
+        }
+    }
+
+    private void applyVoice() {
+        if (tts == null || !ttsReady) return;
+        try {
+            String name = prefs.getString("ttsVoice", "");
+            boolean set = false;
+            if (!name.isEmpty() && tts.getVoices() != null) {
+                for (Voice v : tts.getVoices()) if (v.getName().equals(name) && !(NetPolicy.privateMode() && v.isNetworkConnectionRequired())) { tts.setVoice(v); set = true; break; }
+            }
+            if (!set) { Voice best = naturalVoice(); if (best != null) tts.setVoice(best); }
+        } catch (Exception ignored) {}
+        tts.setSpeechRate(prefs.getFloat("ttsRate", DEFAULT_TTS_RATE));
+        tts.setPitch(prefs.getFloat("ttsPitch", DEFAULT_TTS_PITCH));
+    }
+
+    /**
+     * Automatic voice: the most natural installed voice. Highest quality first (VERY_HIGH > HIGH > ...), English and
+     * en-US preferred, names hinting at neural/WaveNet/studio voices preferred, voices that need the internet skipped
+     * while offline. Returns null if the engine lists no voices.
+     */
+    private Voice naturalVoice() {
+        Set<Voice> all;
+        try { all = tts.getVoices(); } catch (Exception e) { return null; }
+        if (all == null) return null;
+        String myLang = Locale.getDefault().getLanguage();
+        Voice best = null; int bestScore = Integer.MIN_VALUE;
+        for (Voice v : all) {
+            if (v == null || v.getLocale() == null) continue;
+            if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) continue;
+            String lang = v.getLocale().getLanguage();
+            if (!"en".equals(lang) && !lang.equals(myLang)) continue;
+            int s = v.getQuality();                       // 100..500
+            if ("en".equals(lang)) s += 2000;
+            if ("US".equals(v.getLocale().getCountry())) s += 1000;
+            String n = v.getName().toLowerCase(Locale.US);
+            if (n.contains("neural") || n.contains("wavenet") || n.contains("studio") || n.contains("journey")) s += 60;
+            if (v.isNetworkConnectionRequired()) s += online && !NetPolicy.privateMode() ? 20 : -5000;
+            if (v.getLatency() >= Voice.LATENCY_VERY_HIGH) s -= 30;
+            if (s > bestScore) { bestScore = s; best = v; }
+        }
+        return best;
+    }
+
+    /** v4.5: open the Play Store page for Speech Services by Google. */
+    private void installGoogleVoices() {
+        keepUnlockedOnce = true;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + GOOGLE_TTS))); return; } catch (Exception ignored) {}
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + GOOGLE_TTS))); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open the Play Store"); }
+    }
+
+    /** v4.5: Google engine's own voice-data download screen (ACTION_INSTALL_TTS_DATA). */
+    private void downloadVoiceData() {
+        keepUnlockedOnce = true;
+        Intent i = new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA);
+        i.setPackage(GOOGLE_TTS);
+        try { startActivity(i); return; } catch (Exception ignored) {}
+        try { startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("Google voices aren't installed yet. Tap \u201CInstall Google voices\u201D first."); }
+    }
+
+    private void openTtsSettings() {
+        keepUnlockedOnce = true;
+        try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); return; } catch (Exception ignored) {}
+        try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); toast("Open Accessibility or System › Text-to-speech output"); }
+        catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open the voice settings on this phone"); }
+    }
+
+    private boolean continuousMic() { return !"tap".equals(prefs.getString("micMode", "continuous")); }
+    private long pauseMs() { return Math.round(Math.max(1.5f, Math.min(6f, prefs.getFloat("pauseSec", 2.5f))) * 1000); }
+
+    private boolean cloudVoice() { return "cloud".equals(prefs.getString("voiceEngine", "device")); }
+
+    private void stopSpeaking() {
+        if (tts != null) try { tts.stop(); } catch (Exception ignored) {}
+        if (player != null) { try { player.stop(); } catch (Exception ignored) {} player.release(); player = null; }
+        speakToken++;
+    }
+
+    private int speakToken = 0;
+
+    private void toggleReadAloud() {
+        boolean speaking = (tts != null && tts.isSpeaking()) || (player != null && player.isPlaying());
+        if (speaking) { stopSpeaking(); return; }
+        String last = null;
+        for (int i = chat.messages.size() - 1; i >= 0; i--) {
+            if ("assistant".equals(chat.messages.get(i).role)) { last = Reply.plain(chat.messages.get(i).text); break; }
+        }
+        if (last == null) { toast("No reply to read"); return; }
+        speak(last, null);
+    }
+
+    /** Speak with the chosen engine; onDone runs on the UI thread when finished (used by Talk mode). */
+    private void speak(final String text, final Runnable onDone) {
+        stopSpeaking();
+        if (text == null || text.trim().isEmpty()) { if (onDone != null) onDone.run(); return; }
+        if (talkActive) setTalkState("Speaking…", false);
+        if (dialogueActive && dialogue != null) dialogue.setState(OrbView.SPEAKING, "Speaking", "Tap the orb to interrupt");
+        if (NetPolicy.privateMode()) { deviceSpeak(text, onDone); return; }   // v4.6: Private mode = on-device voices only
+        if (!prefs.getString("elevenKey", "").trim().isEmpty()) { elevenSpeak(text, onDone); return; }
+        if (Features.VOICES && !prefs.getString("gcloudKey", "").trim().isEmpty() && !prefs.getString("gcloudVoice", "").trim().isEmpty()) { gcloudSpeak(text, onDone, prefs.getString("gcloudVoice", "")); return; }
+        if (cloudVoice()) { cloudSpeak(text, onDone, false); return; }
+        deviceSpeak(text, onDone);
+    }
+
+    /** ElevenLabs text-to-speech (only when the user has saved an ElevenLabs key). Falls back to the phone voice on any error. */
+    private void elevenSpeak(final String text, final Runnable onDone) {
+        final String key = prefs.getString("elevenKey", "").trim();
+        String vid = prefs.getString("elevenVoice", "").trim();
+        final String voice = vid.isEmpty() ? ELEVEN_FALLBACK_VOICE : vid;
+        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
+        final int token = speakToken;
+        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
+        new Thread(() -> {
+            File out = null; String err = null;
+            try {
+                byte[] audio = Net.elevenTts(voice, key, clip, ELEVEN_MODEL);
+                if (audio.length < 200) throw new Exception("no audio returned");
+                out = new File(getCacheDir(), "speech-eleven.mp3");
+                ChatStore.write(out, audio);
+            } catch (Exception e) { err = e instanceof Net.HttpError ? friendly(e) : errText(e); }
+            final File f = out; final String fe = err;
+            runOnUiThread(() -> {
+                if (token != speakToken || isFinishing()) return;
+                if (f == null) { toast("ElevenLabs voice failed (" + fe + "); using the phone voice"); deviceSpeak(text, onDone); return; }
+                try {
+                    player = new MediaPlayer();
+                    player.setDataSource(f.getAbsolutePath());
+                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
+                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken) deviceSpeak(text, onDone); return true; });
+                    player.prepare();
+                    player.start();
+                } catch (Exception e) {
+                    if (player != null) { try { player.release(); } catch (Exception ignored) {} player = null; }
+                    toast("Couldn't play the ElevenLabs audio; using the phone voice");
+                    deviceSpeak(text, onDone);
+                }
+            });
+        }).start();
+    }
+
+    /** v4.6: Google Cloud Text-to-Speech with the user's own key (Chirp 3 HD / Neural2 / WaveNet). Falls back to the phone voice. */
+    private void gcloudSpeak(final String text, final Runnable onDone, final String voiceName) {
+        final String key = prefs.getString("gcloudKey", "").trim();
+        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
+        final int token = speakToken;
+        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
+        new Thread(() -> {
+            File out = null; String err = null;
+            try {
+                String lang = voiceName.length() > 5 ? voiceName.substring(0, 5) : "en-US";
+                JSONObject body = new JSONObject()
+                        .put("input", new JSONObject().put("text", clip))
+                        .put("voice", new JSONObject().put("languageCode", lang).put("name", voiceName))
+                        .put("audioConfig", new JSONObject().put("audioEncoding", "MP3"));
+                JSONObject r = Net.json("POST", "https://texttospeech.googleapis.com/v1/text:synthesize?key=" + Uri.encode(key), null, body);
+                byte[] audio = Base64.decode(r.optString("audioContent", ""), Base64.DEFAULT);
+                if (audio.length < 200) throw new Exception("no audio returned");
+                out = new File(getCacheDir(), "speech-gcloud.mp3");
+                ChatStore.write(out, audio);
+            } catch (Exception e) { err = e instanceof Net.HttpError ? "HTTP " + ((Net.HttpError) e).code : errText(e); }
+            final File f = out; final String fe = err;
+            runOnUiThread(() -> {
+                if (token != speakToken || isFinishing()) return;
+                if (f == null) { toast("Google Cloud voice failed (" + fe + "); using the phone voice"); deviceSpeak(text, onDone); return; }
+                try {
+                    player = new MediaPlayer();
+                    player.setDataSource(f.getAbsolutePath());
+                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
+                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken) deviceSpeak(text, onDone); return true; });
+                    player.prepare();
+                    player.start();
+                } catch (Exception e) {
+                    if (player != null) { try { player.release(); } catch (Exception ignored) {} player = null; }
+                    deviceSpeak(text, onDone);
+                }
+            });
+        }).start();
+    }
+
+    /** Lists Google Cloud en-US Chirp 3 HD, Neural2 and WaveNet voices with the given key. Background thread. */
+    private List<String[]> gcloudVoices(String key) throws Exception {
+        JSONArray v = Net.json("GET", "https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=" + Uri.encode(key), null, null).optJSONArray("voices");
+        List<String[]> out = new ArrayList<>();
+        if (v == null) return out;
+        for (int i = 0; i < v.length(); i++) {
+            JSONObject o = v.getJSONObject(i);
+            String name = o.optString("name");
+            int rank = name.contains("Chirp3-HD") ? 0 : name.contains("Neural2") ? 1 : name.contains("Wavenet") ? 2 : -1;
+            if (rank < 0) continue;
+            String g = o.optString("ssmlGender", "").toLowerCase(Locale.US);
+            String fam = rank == 0 ? "Chirp 3 HD" : rank == 1 ? "Neural2" : "WaveNet";
+            out.add(new String[]{name, fam + " \u2013 " + name.substring(name.lastIndexOf('-') + 1) + (g.isEmpty() ? "" : " (" + g + ")"), String.valueOf(rank)});
+        }
+        Collections.sort(out, (a, b) -> a[2].equals(b[2]) ? a[0].compareTo(b[0]) : a[2].compareTo(b[2]));
+        return out;
+    }
+
+    private void deviceSpeak(final String text, final Runnable onDone) {
+        if (tts == null || !ttsReady) { toast("Text-to-speech is not available on this device"); if (onDone != null) onDone.run(); return; }
+        applyVoice();
+        final int token = speakToken;
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) {}
+            @Override public void onDone(String id) { if ("last".equals(id)) ui.post(() -> { if (token == speakToken && onDone != null) onDone.run(); }); }
+            @Override public void onError(String id) { ui.post(() -> { if (token == speakToken && onDone != null) onDone.run(); }); }
+        });
+        List<String> chunks = new ArrayList<>();
+        int max = Math.min(3800, TextToSpeech.getMaxSpeechInputLength() - 10);
+        String rest = text.trim();
+        while (rest.length() > max) {
+            int cut = rest.lastIndexOf(". ", max);
+            if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
+            if (cut < max / 2) cut = max;
+            chunks.add(rest.substring(0, cut + 1));
+            rest = rest.substring(cut + 1).trim();
+        }
+        chunks.add(rest);
+        for (int i = 0; i < chunks.size(); i++)
+            tts.speak(chunks.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, i == chunks.size() - 1 ? "last" : "part" + i);
+    }
+
+    /** Price for cloud speech of n characters, from OpenRouter's public list. Returns 0 for free, -1 if unknown. */
+    private double cloudPrice(String model, int chars) {
+        try {
+            JSONArray d = Net.json("GET", trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)) + "/models?output_modalities=speech", null, null).getJSONArray("data");
+            for (int i = 0; i < d.length(); i++) {
+                JSONObject m = d.getJSONObject(i);
+                if (!model.equals(m.optString("id"))) continue;
+                JSONObject p = m.optJSONObject("pricing");
+                if (p == null) return -1;
+                double prompt = p.optDouble("prompt", 0), comp = p.optDouble("completion", 0);
+                if (comp > 0 && comp < 0.001) return prompt * chars / 4.0 + comp * chars * 1.7; // token-priced audio (rough)
+                return prompt * chars + (comp >= 0.001 ? comp : 0);
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private void cloudSpeak(final String text, final Runnable onDone, final boolean preview) {
+        final String key = prefs.getString("apiKey", "");
+        final String model = prefs.getString("cloudTtsModel", DEFAULT_CLOUD_TTS_MODEL);
+        final String voice = prefs.getString("cloudTtsVoice", "");
+        final String instr = prefs.getString("cloudTtsInstructions", DEFAULT_CLOUD_TTS_INSTRUCTIONS);
+        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
+        final int token = speakToken;
+        new Thread(() -> {
+            final double price = cloudPrice(model, clip.length());
+            runOnUiThread(() -> {
+                if (token != speakToken) return;
+                Runnable go = () -> cloudFetchAndPlay(key, model, voice, instr, clip, onDone, token);
+                if (price == 0 || cloudVoiceApproved) { go.run(); return; }
+                String p = price < 0 ? "unknown (check OpenRouter)" : String.format(Locale.US, price < 0.01 ? "about $%.4f" : "about $%.3f", price);
+                showThemed(themedDialog("Use the paid cloud voice?")
+                        .setView(dialogText("Model: " + model + "\nThis reply: " + clip.length() + " characters\nPrice: " + p
+                                + "\n\nCharged to your OpenRouter credits. \"Allow this session\" skips this question until the app is closed."))
+                        .setPositiveButton("Speak", (d, w) -> go.run())
+                        .setNeutralButton("Allow this session", (d, w) -> { cloudVoiceApproved = true; go.run(); })
+                        .setNegativeButton("Use phone voice", (d, w) -> deviceSpeak(text, onDone)));
+            });
+        }).start();
+    }
+
+    private void cloudFetchAndPlay(String key, String model, String voice, String instr, String text, Runnable onDone, int token) {
+        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
+        new Thread(() -> {
+            File out = null; String err = null;
+            try {
+                JSONObject body = new JSONObject().put("model", model).put("input", text).put("response_format", "mp3");
+                if (!voice.isEmpty()) body.put("voice", voice);
+                if (!instr.isEmpty()) body.put("instructions", instr);
+                byte[] audio = Net.bytes(trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)) + "/audio/speech", key, body);
+                if (audio.length < 200) throw new Exception("no audio returned");
+                out = new File(getCacheDir(), "speech.mp3");
+                ChatStore.write(out, audio);
+            } catch (Exception e) { err = e instanceof Net.HttpError ? friendly(e) : errText(e); }
+            final File f = out; final String fe = err;
+            runOnUiThread(() -> {
+                if (token != speakToken) return;
+                if (f == null) {
+                    toast("Cloud voice failed (" + fe + "); using the phone voice");
+                    deviceSpeak(text, onDone);
+                    return;
+                }
+                try {
+                    player = new MediaPlayer();
+                    player.setDataSource(f.getAbsolutePath());
+                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
+                    player.prepare();
+                    player.start();
+                } catch (Exception e) {
+                    toast("Couldn't play cloud audio; using the phone voice");
+                    deviceSpeak(text, onDone);
+                }
+            });
+        }).start();
+    }
+
+    // =====================================================================================
+    // v4.4: Open Dialogue (full-screen live conversation) + shared continuous listener
+    // =====================================================================================
+
+    private final Listener.Callback listenCb = new Listener.Callback() {
+        @Override public void onListenState(int state, String detail) {
+            if (listenOwner == OWNER_TALK) {
+                if (state == Listener.LISTENING) setTalkState("Listening…", true);
+                else if (state == Listener.RECONNECTING) setTalkState(detail, false);
+                else if (state == Listener.UNAVAILABLE || state == Listener.NO_PERMISSION) { stopTalk(); toast(detail); }
+            } else if (listenOwner == OWNER_DIALOGUE && dialogueActive) {
+                if (state == Listener.LISTENING) {
+                    if (!dialogue.isMuted() && dialogue.state() != OrbView.THINKING && dialogue.state() != OrbView.SPEAKING)
+                        dialogue.setState(OrbView.LISTENING, "Listening", listenHint());
+                } else if (state == Listener.RECONNECTING) dialogue.setState(OrbView.IDLE, "Reconnecting", detail);
+                else if (state == Listener.UNAVAILABLE || state == Listener.NO_PERMISSION)
+                    dialogue.setState(OrbView.IDLE, "Mic unavailable", detail + ". Tap STOP to close.");
+            }
+        }
+        @Override public void onLevel(float rmsDb) { if (listenOwner == OWNER_DIALOGUE && dialogueActive) dialogue.setLevel(rmsDb); }
+        @Override public void onHeard(String soFar) {
+            if (listenOwner == OWNER_TALK) { if (talkState != null) talkState.setText("\u201C" + soFar + "\u201D"); }
+            else if (listenOwner == OWNER_DIALOGUE && dialogueActive) {
+                if (spokenNow != null && dialogue.state() == OrbView.SPEAKING) {
+                    if (wordCount(soFar) < 2 || isEcho(soFar, spokenNow)) {
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "barge-in: ignored (echo or too short)");
+                        return;
+                    }
+                    bargeIn();
+                }
+                dialogue.userHeard(soFar);
+            }
+        }
+        @Override public void onUtterance(String text) {
+            if (listenOwner == OWNER_TALK && talkActive) {
+                submitUserMessage(text, SRC_TALK);
+                if (!busy) talkListenAgain(); // not sent (e.g. no key): keep listening
+            } else if (listenOwner == OWNER_DIALOGUE && dialogueActive) {
+                if (spokenNow != null && isEcho(text, spokenNow)) {   // the phone heard its own voice: ignore
+                    if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "barge-in: echo utterance ignored");
+                    if (listener != null) listener.resume();
+                    return;
+                }
+                if (spokenNow != null) bargeIn();
+                submitUserMessage(text, SRC_LIVE);
+            }
+        }
+    };
+
+    // ---- v4.6 barge-in: while the reply is spoken the mic keeps listening; real speech stops the voice ----
+    private String spokenNow = null;
+
+    private void speakInDialogue(String plain) {
+        spokenNow = plain;
+        speak(plain, () -> { spokenNow = null; dialogueResume(); });
+        if (Features.BARGE_IN && prefs.getBoolean("bargeIn", true) && listener != null && listenOwner == OWNER_DIALOGUE && !dialogue.isMuted())
+            ui.postDelayed(() -> {
+                if (dialogueActive && spokenNow != null && !dialogue.isMuted() && listenOwner == OWNER_DIALOGUE) listener.resume();
+            }, 700);
+    }
+
+    private void bargeIn() {
+        spokenNow = null;
+        stopSpeaking();
+        dialogue.setState(OrbView.LISTENING, "Listening", "Go ahead, I stopped");
+        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "barge-in: user spoke, speech stopped");
+    }
+
+    private static int wordCount(String s) { return s == null || s.trim().isEmpty() ? 0 : s.trim().split("\\s+").length; }
+
+    /** True when most heard words are words of the reply being spoken (the mic picking up the speaker). */
+    static boolean isEcho(String heard, String spoken) {
+        if (heard == null || spoken == null) return false;
+        String[] hw = heard.toLowerCase(Locale.US).replaceAll("[^a-z0-9' ]", " ").trim().split("\\s+");
+        java.util.HashSet<String> sw = new java.util.HashSet<>(Arrays.asList(spoken.toLowerCase(Locale.US).replaceAll("[^a-z0-9' ]", " ").trim().split("\\s+")));
+        int in = 0;
+        for (String w : hw) if (sw.contains(w)) in++;
+        return hw.length > 0 && in >= Math.ceil(hw.length * 0.7);
+    }
+
+    private String listenHint() {
+        return String.format(Locale.US, "I answer after a %.1f s pause", pauseMs() / 1000f);
+    }
+
+    private final DialogueScreen.Controls dialogueControls = new DialogueScreen.Controls() {
+        @Override public void onStopDialogue() { endDialogue(true); }
+        @Override public void onMuteChanged(boolean muted) {
+            if (!dialogueActive) return;
+            if (muted) {
+                if (listenOwner == OWNER_DIALOGUE) listener.pause();
+                dialogue.userCancelLive();
+                if (dialogue.state() != OrbView.THINKING && dialogue.state() != OrbView.SPEAKING)
+                    dialogue.setState(OrbView.IDLE, "Mic muted", "Tap the mic button to talk again");
+            } else if (!busy && dialogue.state() != OrbView.SPEAKING) dialogueResume();
+        }
+        @Override public void onPauseLengthChanged(float seconds) {
+            prefs.edit().putFloat("pauseSec", seconds).apply();
+            if (listener != null) listener.setSilenceMs(pauseMs());
+            if (dialogueActive && dialogue.state() == OrbView.LISTENING) dialogue.setState(OrbView.LISTENING, "Listening", listenHint());
+        }
+        @Override public void onOrbTapped() {
+            if (!dialogueActive) return;
+            if (dialogue.state() == OrbView.SPEAKING) { stopSpeaking(); dialogueResume(); }
+        }
+    };
+
+    private boolean dialogueInNewChat = false;
+
+    private void openDialogue() {
+        if (locked) { pendingAction = ACTION_DIALOGUE; return; }
+        if (dialogueActive || dialogue == null) return;
+        if (guardBusy()) return;
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            keepUnlockedOnce = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM_DIALOGUE);
+            return;
+        }
+        stopTalk();
+        stopSpeaking();
+        saveDraft();
+        // v4.5: continue the CURRENT chat tab (same history, model and prompt as typing); "new chat" only when asked
+        ChatStore.Chat c;
+        if (dialogueInNewChat || chat == null) {
+            c = store.create(); openTabs.add(c.id);
+            c.title = "Dialogue " + new SimpleDateFormat("MMM d, h:mm a", Locale.US).format(new Date());
+            c.customTitle = true;
+            c.updated = System.currentTimeMillis();
+            store.save(c);
+            showChat(c);
+        } else c = chat;
+        dialogueInNewChat = false;
+        dialogueChat = c;
+        dialogueActive = true;
+        dialogue.open();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (missingKeyNow() != null) reportNote(missingKeyNow());
+        dialogue.setState(OrbView.IDLE, "Starting", null);
+        listenOwner = OWNER_DIALOGUE;
+        listener.setSilenceMs(pauseMs());
+        listener.setSilenceBeep(prefs.getBoolean("muteBeep", true));
+        listener.start();
+    }
+
+    /** After a reply was spoken (or failed): go back to listening unless the mic is muted. */
+    private void dialogueResume() {
+        if (!dialogueActive) return;
+        if (dialogue.isMuted()) { dialogue.setState(OrbView.IDLE, "Mic muted", "Tap the mic button to talk again"); return; }
+        dialogue.setState(OrbView.LISTENING, "Listening", listenHint());
+        ui.postDelayed(() -> {
+            if (dialogueActive && !dialogue.isMuted() && !busy && listenOwner == OWNER_DIALOGUE && listener != null) listener.resume();
+        }, 300); // a short gap so the end of the reply isn't picked up
+    }
+
+    private void endDialogue(boolean announce) {
+        if (!dialogueActive) return;
+        dialogueActive = false;
+        if (listenOwner == OWNER_DIALOGUE && listener != null) { listener.stop(); listenOwner = OWNER_NONE; }
+        stopSpeaking();
+        if (dialogue != null) dialogue.close();
+        if (!talkActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ChatStore.Chat c = dialogueChat;
+        dialogueChat = null;
+        if (c == null) return;
+        if (c.messages.isEmpty() && c.customTitle && c.title != null && c.title.startsWith("Dialogue ")) {
+            // nothing was said in a fresh dialogue tab: turn it back into an ordinary empty chat (nothing is deleted)
+            c.title = "New chat";
+            c.customTitle = false;
+            store.save(c);
+            if (chat == c) renderTabs();
+        } else {
+            store.save(c);
+            if (announce) toast("Conversation saved in \u201C" + c.title + "\u201D");
+        }
+    }
+
+    // =====================================================================================
+    // Voice picker
+    // =====================================================================================
+
+    private static String friendlyVoice(Voice v, int n) {
+        Locale l = v.getLocale();
+        String lang = l == null ? "Unknown" : l.getDisplayName(Locale.US);
+        String q = v.getQuality() >= Voice.QUALITY_VERY_HIGH ? "very high quality" : v.getQuality() >= Voice.QUALITY_HIGH ? "high quality" : "standard";
+        String net = v.isNetworkConnectionRequired() ? "online" : "offline";
+        String code = v.getName();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("-x-([a-z0-9]+)-").matcher(code);
+        String tag = m.find() ? m.group(1).toUpperCase(Locale.US) : "#" + n;
+        return lang + " · Voice " + tag + " · " + q + " · " + net;
+    }
+
+    /** Higher = more natural: quality, English (US first), neural-ish names, online voices when allowed. */
+    private int voiceScore(Voice v) {
+        int s = v.getQuality();
+        Locale l = v.getLocale();
+        if (l != null && "en".equals(l.getLanguage())) s += 2000;
+        if (l != null && "US".equals(l.getCountry())) s += 1000;
+        String n = v.getName().toLowerCase(Locale.US);
+        if (n.contains("neural") || n.contains("wavenet") || n.contains("studio") || n.contains("journey")) s += 60;
+        if (v.isNetworkConnectionRequired()) s += NetPolicy.privateMode() ? -3000 : 40;
+        return s;
+    }
+
+    /** Best-known genders of Google's English voice codes (Google's API doesn't report gender). */
+    private static final Map<String, String> GOOGLE_GENDER = new java.util.HashMap<>();
+    static {
+        String[][] g = {{"iob", "Female"}, {"iog", "Female"}, {"iol", "Male"}, {"iom", "Male"}, {"sfg", "Female"}, {"tpc", "Female"}, {"tpd", "Male"}, {"tpf", "Female"},
+                {"gba", "Female"}, {"gbb", "Male"}, {"gbc", "Female"}, {"gbd", "Male"}, {"gbg", "Female"}, {"rjs", "Male"},
+                {"afh", "Female"}, {"aua", "Female"}, {"aub", "Male"}, {"auc", "Female"}, {"aud", "Male"},
+                {"ahp", "Female"}, {"cxx", "Female"}, {"ene", "Female"}, {"end", "Male"}};
+        for (String[] p : g) GOOGLE_GENDER.put(p[0], p[1]);
+    }
+
+    /** "Google US – Female 3 (natural, online)" style names; other engines fall back to the v4.4 description. */
+    private String googleFriendly(Voice v, Map<String, Integer> numbering, int n) {
+        String name = v.getName();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([a-z]{2})-([a-z]{2})-x-([a-z0-9]+)-(local|network)$").matcher(name.toLowerCase(Locale.US));
+        boolean google = GOOGLE_TTS.equals(ttsEngineInUse) || m.find();
+        if (!google) return friendlyVoice(v, n);
+        Locale l = v.getLocale();
+        String cc = l == null ? "" : l.getCountry();
+        String region = "US".equals(cc) ? "US" : "GB".equals(cc) ? "UK" : "AU".equals(cc) ? "Australia" : "IN".equals(cc) ? "India" : "NG".equals(cc) ? "Nigeria" : (l == null ? "?" : l.getDisplayCountry(Locale.US));
+        if (l != null && !"en".equals(l.getLanguage())) region = l.getDisplayName(Locale.US);
+        m.reset();
+        String code = m.find() ? m.group(3) : null;
+        String gender = code != null && GOOGLE_GENDER.containsKey(code) ? GOOGLE_GENDER.get(code) : "Voice";
+        String k = region + gender;
+        int num = (numbering.containsKey(k) ? numbering.get(k) : 0) + 1;
+        numbering.put(k, num);
+        String q = v.getQuality() >= Voice.QUALITY_VERY_HIGH ? "natural" : v.getQuality() >= Voice.QUALITY_HIGH ? "high quality" : "standard";
+        String head = code == null ? "Google " + region + " \u2013 default voice" : "Google " + region + " \u2013 " + gender + " " + num;
+        return head + " (" + q + ", " + (v.isNetworkConnectionRequired() ? "online" : "offline") + ")";
+    }
+
+    private void switchToGoogleTts() {
+        try { if (tts != null) tts.shutdown(); } catch (Exception ignored) {}
+        ttsReady = false;
+        ttsEngineInUse = GOOGLE_TTS;
+        prefs.edit().putString("ttsEngine", GOOGLE_TTS).putString("ttsVoice", "").apply();
+        tts = new TextToSpeech(this, status -> { ttsReady = (status == TextToSpeech.SUCCESS); if (ttsReady) { applyVoice(); runOnUiThread(() -> toast("Google voices engine ready: reopen Voice to pick one")); } }, GOOGLE_TTS);
+    }
+
+    private void showVoicePicker() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+
+        section(box, "Engine");
+        final CheckBox cloud = new CheckBox(this);
+        cloud.setText("Use cloud voice (OpenRouter) instead of the phone's voices");
+        cloud.setTextColor(th.dialogText);
+        cloud.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
+        cloud.setChecked(cloudVoice());
+        box.addView(cloud);
+        // v4.6: which phone engine is in use; one tap to switch to Google's (most natural) engine
+        boolean googleInstalled = false;
+        try { getPackageManager().getPackageInfo(GOOGLE_TTS, 0); googleInstalled = true; } catch (Exception ignored) {}
+        String engName = ttsEngineInUse == null ? (tts != null ? String.valueOf(tts.getDefaultEngine()) : "none") : ttsEngineInUse;
+        if (Features.VOICES) box.addView(dialogTextSmall("Phone engine: " + (GOOGLE_TTS.equals(engName) ? "Speech Services by Google" : engName)
+                + (googleInstalled ? "" : " \u2022 Google's engine isn't installed (tap Install Google voices below)")));
+        if (Features.VOICES && googleInstalled && !GOOGLE_TTS.equals(engName)) smallButton(box, "Use Google's voices engine", v -> switchToGoogleTts());
+
+        section(box, "Phone voices");
+        final TextView current = dialogText("");
+        current.setPadding(0, dp(4), 0, dp(4));
+        box.addView(current);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        box.addView(list);
+        final String[] chosen = {prefs.getString("ttsVoice", "")};
+        final float[] rate = {prefs.getFloat("ttsRate", DEFAULT_TTS_RATE)}, pitch = {prefs.getFloat("ttsPitch", DEFAULT_TTS_PITCH)};
+        List<Voice> voices = new ArrayList<>();
+        try { if (tts != null && ttsReady && tts.getVoices() != null) voices.addAll(tts.getVoices()); } catch (Exception ignored) {}
+        final String myLang = Locale.getDefault().getLanguage();
+        // v4.6: English voices (and the phone's own language), most natural first
+        for (Iterator<Voice> it = voices.iterator(); it.hasNext(); ) {
+            Voice v = it.next();
+            String lg = v.getLocale() == null ? "" : v.getLocale().getLanguage();
+            if (Features.VOICES && !"en".equals(lg) && !myLang.equals(lg)) it.remove();
+        }
+        Collections.sort(voices, (a, b) -> {
+            if (!Features.VOICES) {   // v4.5 order
+                boolean ae = a.getLocale() != null && myLang.equals(a.getLocale().getLanguage());
+                boolean be = b.getLocale() != null && myLang.equals(b.getLocale().getLanguage());
+                if (ae != be) return ae ? -1 : 1;
+                int c0 = String.valueOf(a.getLocale()).compareTo(String.valueOf(b.getLocale()));
+                return c0 != 0 ? c0 : a.getName().compareTo(b.getName());
+            }
+            int c1 = Integer.compare(voiceScore(b), voiceScore(a));
+            return c1 != 0 ? c1 : a.getName().compareTo(b.getName());
+        });
+        final Map<String, Integer> numbering = new java.util.HashMap<>();
+        final Map<String, String> labels = new java.util.HashMap<>();
+        Voice autoV = null;
+        try { if (tts != null && ttsReady) autoV = naturalVoice(); } catch (Exception ignored) {}
+        final String autoLabel = "Automatic: most natural voice" + (autoV == null ? "" : " (now " + friendlyVoice(autoV, 0) + ")");
+        {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText("\u2728 " + autoLabel);
+            t.setTextColor(th.dialogAccent);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setTextSize(13);
+            t.setPadding(0, dp(8), dp(6), dp(8));
+            row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            final Voice av = autoV;
+            if (av != null) {
+                TextView play = Reply.chip(this, th, "\u25B6");
+                play.setContentDescription("Preview");
+                play.setOnClickListener(x -> {
+                    if (tts == null) return;
+                    stopSpeaking();
+                    tts.setVoice(av);
+                    tts.setSpeechRate(rate[0]);
+                    tts.setPitch(pitch[0]);
+                    tts.speak("Hello, I'm the Great Source. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "preview");
+                });
+                row.addView(play);
+            }
+            row.setOnClickListener(x -> { chosen[0] = ""; current.setText("Selected: " + autoLabel); haptic(x); });
+            list.addView(row);
+        }
+        if (voices.isEmpty()) list.addView(dialogText("No phone voices found. Install voices in Android Settings › Text-to-speech."));
+        int n = 0;
+        for (final Voice v : voices) {
+            n++;
+            if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) continue;
+            final String label = (Features.VOICES ? googleFriendly(v, numbering, n) : friendlyVoice(v, n)) + (NetPolicy.privateMode() && v.isNetworkConnectionRequired() ? " \u2013 not used in Private mode" : "");
+            labels.put(v.getName(), label);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(label);
+            t.setTextColor(th.dialogText);
+            t.setTextSize(13);
+            t.setPadding(0, dp(8), dp(6), dp(8));
+            row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView play = Reply.chip(this, th, "\u25B6");
+            play.setContentDescription("Preview");
+            play.setOnClickListener(x -> {
+                if (tts == null) return;
+                stopSpeaking();
+                tts.setVoice(v);
+                tts.setSpeechRate(rate[0]);
+                tts.setPitch(pitch[0]);
+                tts.speak("Hello, I'm the Great Source. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "preview");
+            });
+            row.addView(play);
+            row.setOnClickListener(x -> { chosen[0] = v.getName(); current.setText("Selected: " + label); haptic(x); });
+            list.addView(row);
+        }
+        String cur = chosen[0];
+        current.setText(cur.isEmpty() ? "Selected: " + autoLabel : "Selected: " + (labels.containsKey(cur) ? labels.get(cur) : cur));
+
+        smallButton(box, "Get more natural voices…", v -> openTtsSettings());
+        smallButton(box, "Install Google voices (Speech Services by Google)", v -> installGoogleVoices());
+        smallButton(box, "Download voice data (Google engine)", v -> downloadVoiceData());
+        box.addView(dialogTextSmall("Opens Android's text-to-speech settings. Pick Google's speech engine, then Install voice data › English (United States) and download the voices; the newest ones sound the least robotic. They then appear above (and Automatic picks the best one)."));
+        final TextView rateL = dialogText("");
+        final TextView pitchL = dialogText("");
+        rateL.setPadding(0, dp(10), 0, 0);
+        pitchL.setPadding(0, dp(10), 0, 0);
+        box.addView(rateL);
+        SeekBar rs = new SeekBar(this);
+        rs.setMax(150);
+        rs.setProgress(Math.round((rate[0] - 0.5f) * 100));
+        rs.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+        rs.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
+        box.addView(rs);
+        box.addView(pitchL);
+        SeekBar ps = new SeekBar(this);
+        ps.setMax(150);
+        ps.setProgress(Math.round((pitch[0] - 0.5f) * 100));
+        ps.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+        ps.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
+        box.addView(ps);
+        rateL.setText(String.format(Locale.US, "Speech rate: %.2fx", rate[0]));
+        pitchL.setText(String.format(Locale.US, "Pitch: %.2f", pitch[0]));
+        SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (s == rs) { rate[0] = 0.5f + p / 100f; rateL.setText(String.format(Locale.US, "Speech rate: %.2fx", rate[0])); }
+                else { pitch[0] = 0.5f + p / 100f; pitchL.setText(String.format(Locale.US, "Pitch: %.2f", pitch[0])); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        };
+        rs.setOnSeekBarChangeListener(l);
+        ps.setOnSeekBarChangeListener(l);
+
+        final LinearLayout realBox = box;
+        final LinearLayout gBox = new LinearLayout(this);
+        gBox.setOrientation(LinearLayout.VERTICAL);
+        if (Features.VOICES) realBox.addView(gBox);
+        box = gBox;
+        section(box, "Google Cloud voices (optional)");
+        box.addView(dialogTextSmall("Google's best studio-quality voices (Chirp 3 HD, Neural2, WaveNet). Needs your own Google Cloud API key from a project "
+                + "with billing turned on and the Text-to-Speech API enabled. Google gives a free monthly allowance; beyond it Google bills that account. "
+                + "Blank key = never used. The key stays on this phone and is never put in backups. Your reply text goes to Google when this is used."));
+        final EditText gKey = field(box, "Google Cloud API key", prefs.getString("gcloudKey", ""), true);
+        final String[] gVoice = {prefs.getString("gcloudVoice", "")};
+        final TextView gSel = dialogText(gVoice[0].isEmpty() ? "Google Cloud voice: none (phone voice is used)" : "Google Cloud voice: " + gVoice[0]);
+        box.addView(gSel);
+        smallButton(box, "List Google Cloud voices…", v -> {
+            final String k = gKey.getText().toString().trim();
+            if (k.isEmpty()) { toast("Enter your Google Cloud API key first"); return; }
+            prefs.edit().putString("gcloudKey", k).apply();   // the allowlist only opens Google's TTS host once a key is saved
+            toast("Loading Google Cloud voices…");
+            new Thread(() -> {
+                List<String[]> gv = null; String err = null;
+                try { gv = gcloudVoices(k); } catch (Exception e) { err = e instanceof Net.HttpError ? "HTTP " + ((Net.HttpError) e).code + ": " + e.getMessage() : errText(e); }
+                final List<String[]> fgv = gv; final String fe = err;
+                runOnUiThread(() -> {
+                    if (fgv == null) { toast("Couldn't list voices: " + fe); return; }
+                    if (fgv.isEmpty()) { toast("No Chirp 3 HD / Neural2 / WaveNet voices returned"); return; }
+                    LinearLayout gl = new LinearLayout(this);
+                    gl.setOrientation(LinearLayout.VERTICAL);
+                    gl.setPadding(dp(20), dp(4), dp(20), 0);
+                    final AlertDialog[] dd = new AlertDialog[1];
+                    for (final String[] one : fgv) {
+                        LinearLayout row = new LinearLayout(this);
+                        row.setGravity(Gravity.CENTER_VERTICAL);
+                        TextView t = new TextView(this);
+                        t.setText(one[1]);
+                        t.setTextColor(th.dialogText);
+                        t.setTextSize(13);
+                        t.setPadding(0, dp(8), dp(6), dp(8));
+                        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                        TextView play = Reply.chip(this, th, "\u25B6");
+                        play.setContentDescription("Preview " + one[1]);
+                        play.setOnClickListener(x -> { stopSpeaking(); gcloudSpeak("Hello, I'm the Great Source. How can I help you today?", null, one[0]); });
+                        row.addView(play);
+                        row.setOnClickListener(x -> { gVoice[0] = one[0]; gSel.setText("Google Cloud voice: " + one[1]); if (dd[0] != null) dd[0].dismiss(); });
+                        gl.addView(row);
+                    }
+                    ScrollView gsv = new ScrollView(this);
+                    gsv.addView(gl);
+                    dd[0] = showThemed(themedDialog("Google Cloud voices").setView(gsv).setNegativeButton("Close", null));
+                });
+            }).start();
+        });
+        smallButton(box, "Stop using Google Cloud voice", v -> { gVoice[0] = ""; gSel.setText("Google Cloud voice: none (phone voice is used)"); });
+        box = realBox;
+
+        section(box, "Cloud voice (OpenRouter)");
+        box.addView(dialogTextSmall("Default: " + DEFAULT_CLOUD_TTS_MODEL + " (free) steered by the style below. "
+                + "No preset voice on OpenRouter is labelled African-American/Southern; the style instruction asks for it, "
+                + "and results vary. Paid models show a price before speaking."));
+        final EditText cModel = field(box, "Cloud voice model", prefs.getString("cloudTtsModel", DEFAULT_CLOUD_TTS_MODEL), false);
+        final EditText cVoice = field(box, "Voice name (blank = model default)", prefs.getString("cloudTtsVoice", ""), false);
+        final EditText cInstr = field(box, "Speaking style", prefs.getString("cloudTtsInstructions", DEFAULT_CLOUD_TTS_INSTRUCTIONS), false);
+        cInstr.setSingleLine(false);
+        cInstr.setMaxLines(4);
+        final TextView priceL = dialogTextSmall("Price: checking…");
+        box.addView(priceL);
+        final Runnable checkPrice = () -> {
+            final String m = cModel.getText().toString().trim();
+            new Thread(() -> {
+                double p = cloudPrice(m, 1000);
+                runOnUiThread(() -> priceL.setText(p == 0 ? "Price: free" : p < 0 ? "Price: unknown for this model"
+                        : String.format(Locale.US, "Price: about $%.4f per 1,000 characters (≈ a medium reply)", p)));
+            }).start();
+        };
+        checkPrice.run();
+        smallButton(box, "Check price", v -> checkPrice.run());
+        smallButton(box, "Preview cloud voice", v -> {
+            prefs.edit().putString("cloudTtsModel", cModel.getText().toString().trim())
+                    .putString("cloudTtsVoice", cVoice.getText().toString().trim())
+                    .putString("cloudTtsInstructions", cInstr.getText().toString().trim()).apply();
+            stopSpeaking();
+            cloudSpeak("Hey there, I'm the Great Source. Ask me anything, and we'll figure it out together.", null, true);
+        });
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showThemed(themedDialog("Voice").setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    if (ttsEngineInUse != null) prefs.edit().putString("ttsEngine", ttsEngineInUse).apply();
+                    if (Features.VOICES) prefs.edit().putString("gcloudKey", gKey.getText().toString().trim()).putString("gcloudVoice", gVoice[0]).apply();
+                    prefs.edit().putString("ttsVoice", chosen[0]).putFloat("ttsRate", rate[0]).putFloat("ttsPitch", pitch[0])
+                            .putString("voiceEngine", cloud.isChecked() ? "cloud" : "device")
+                            .putString("cloudTtsModel", cModel.getText().toString().trim())
+                            .putString("cloudTtsVoice", cVoice.getText().toString().trim())
+                            .putString("cloudTtsInstructions", cInstr.getText().toString().trim()).apply();
+                    applyVoice();
+                    toast("Voice saved");
+                })
+                .setNegativeButton("Cancel", (d, w) -> { stopSpeaking(); applyVoice(); }));
+    }
+
+    private TextView dialogTextSmall(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(12);
+        t.setTextColor(th.night ? c("#C8C8C8") : th.hint);
+        t.setPadding(0, dp(6), 0, dp(4));
+        return t;
+    }
+
+    // =====================================================================================
+    // Settings
+    // =====================================================================================
+
+    private void showSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(0), dp(20), dp(0));
+
+        section(box, "Connection");
+        final EditText key = field(box, "API key", prefs.getString("apiKey", ""), true);
+        final EditText url = field(box, "Base URL (OpenAI-compatible)", prefs.getString("baseUrl", DEFAULT_BASE_URL), false);
+        // v4.8: three independent model selectors (Chat / Video / Pictures), each with Add / Delete
+        final EditText model = modelSelector(box, "Chat", prefs.getString("model", DEFAULT_MODEL), DEFAULT_MODEL);
+        final EditText vidModel = modelSelector(box, "Video", prefs.getString("videoModel", DEFAULT_VIDEO_MODEL), DEFAULT_VIDEO_MODEL);
+        final EditText imgModel = modelSelector(box, "Pictures", prefs.getString("imageModel", DEFAULT_IMAGE_MODEL), DEFAULT_IMAGE_MODEL);
+        smallButton(box, "Add $10 OpenRouter credit (opens openrouter.ai in your browser)\u2026", v -> openCredits());
+        final CheckBox localThink = checkbox(Features.LOCAL ? box : new LinearLayout(this), "On-device model: think step by step first (slower; shows Thoughts)", prefs.getBoolean("localThink", false));
+        final CheckBox followups = checkbox(Features.FOLLOWUPS ? box : new LinearLayout(this), "Suggest follow-up questions after replies", prefs.getBoolean("followups", true));
+        final CheckBox muiCtl = checkbox(box, "Let MUI control this app (hidden action tags, with confirms for delete/share/spend)", prefs.getBoolean("muiControl", true));
+        final CheckBox muiSecrets = checkbox(box, "Let MUI manage keys & passwords", prefs.getBoolean("muiManageSecrets", true));
+        final CheckBox webTools = checkbox(box, "Web tools: MUI may search the whole web and read https pages (blocked in Private mode)", prefs.getBoolean("webTools", true));
+        final CheckBox bgAnim = checkbox(box, "Moving background (pulsing sun / shimmering moon). Off, or Android “Remove animations”, draws a still sky.", prefs.getBoolean("bgAnim", true));
+        final CheckBox boot = checkbox(box, "Start the background runner after reboot (off by default; shows a notification)", prefs.getBoolean("startOnBoot", false));
+        smallButton(box, "Other apps (Accessibility)…", v -> {
+            toast("Turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm.");
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings → Accessibility and turn on Great Source AI"); }
+        });
+        // accent picker
+        final String[] accentHold = { chat != null ? Accent.ofChat(chat) : Accent.DEFAULT };
+        final Button accentBtn = smallButton(box, "This chat's color: " + Accent.get(accentHold[0]).label, null);
+        accentBtn.setOnClickListener(v -> {
+            String[] labels = new String[Accent.ALL.length];
+            for (int i = 0; i < Accent.ALL.length; i++) labels[i] = Accent.ALL[i].label;
+            showThemed(themedDialog("Chat color (your bubbles and the avatar)").setItems(labels, (d, w) -> {
+                accentHold[0] = Accent.ALL[w].id;
+                accentBtn.setText("This chat's color: " + Accent.ALL[w].label);
+            }));
+        });
+        final EditText sys = field(box, "System prompt (optional)", prefs.getString("system", DEFAULT_SYSTEM), false);
+        sys.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        sys.setMinLines(3);
+        sys.setMaxLines(8);
+
+        section(box, "Memory & privacy");
+        smallButton(box, "Memory (" + Memory.all(this).size() + ")…", v -> showMemory());
+        smallButton(box, Features.PRIVATE_MODE ? "Privacy & Private mode…" : "Privacy…", v -> showPrivacy());
+        final CheckBox barge = checkbox(Features.BARGE_IN ? box : new LinearLayout(this), "Open Dialogue: stop talking when I start speaking (barge-in)", prefs.getBoolean("bargeIn", true));
+
+        section(box, "Voice");
+        smallButton(box, "Voice, rate & pitch…", v -> showVoicePicker());
+        final CheckBox autoRead = new CheckBox(this);
+        autoRead.setText("Read every reply aloud automatically");
+        autoRead.setTextColor(th.dialogText);
+        autoRead.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
+        autoRead.setChecked(prefs.getBoolean("autoRead", false));
+        box.addView(autoRead);
+        smallButton(box, "Get more natural voices…", v -> openTtsSettings());
+
+        section(box, "Microphone");
+        final boolean[] contMic = {continuousMic()};
+        final Button micBtn = smallButton(box, "", null);
+        final Runnable micLabel = () -> micBtn.setText(contMic[0] ? "Mic mode: Continuous" : "Mic mode: Tap to talk");
+        micLabel.run();
+        micBtn.setOnClickListener(v -> { contMic[0] = !contMic[0]; micLabel.run(); });
+        box.addView(dialogTextSmall("Continuous keeps the mic open in Talk mode and Open Dialogue and only answers after you pause. "
+                + "Tap to talk is the old behaviour (Talk mode sends at the first pause)."));
+        final float[] pauseS = {Math.max(1.5f, Math.min(6f, prefs.getFloat("pauseSec", 2.5f)))};
+        final TextView pauseL = dialogText("");
+        pauseL.setPadding(0, dp(8), 0, 0);
+        box.addView(pauseL);
+        final SeekBar pauseBar = new SeekBar(this);
+        pauseBar.setMax(45);
+        pauseBar.setProgress(Math.round((pauseS[0] - 1.5f) * 10));
+        pauseBar.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+        pauseBar.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
+        pauseBar.setProgressBackgroundTintList(ColorStateList.valueOf(th.night ? c("#99F3D27A") : c("#99A8842A")));
+        pauseL.setText(String.format(Locale.US, "Pause before answering: %.1f s", pauseS[0]));
+        pauseBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int pr, boolean u) { pauseS[0] = 1.5f + pr / 10f; pauseL.setText(String.format(Locale.US, "Pause before answering: %.1f s", pauseS[0])); }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {}
+        });
+        box.addView(pauseBar);
+        final CheckBox muteBeep = new CheckBox(this);
+        muteBeep.setText("Hide the mic restart beep (briefly mutes notification/system sounds)");
+        muteBeep.setTextColor(th.dialogText);
+        muteBeep.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
+        muteBeep.setChecked(prefs.getBoolean("muteBeep", true));
+        box.addView(muteBeep);
+
+        section(box, "ElevenLabs voice (optional)");
+        box.addView(dialogTextSmall("Leave blank to use the phone's voice. With your own ElevenLabs key, replies are spoken by ElevenLabs "
+                + "(model " + ELEVEN_MODEL + ", uses your ElevenLabs credits). The key stays on this phone and is never put in backups. "
+                + "If ElevenLabs fails, the phone voice is used."));
+        final EditText elKey = field(box, "ElevenLabs API key", prefs.getString("elevenKey", ""), true);
+        final EditText elVoice = field(box, "ElevenLabs voice ID (blank = ElevenLabs sample voice)", prefs.getString("elevenVoice", ""), false);
+        box.addView(dialogTextSmall("For the warm Southern narrator: in ElevenLabs' Voice Library search \"Kelli LaShae - Warm Southern Narrator\", "
+                + "add it to My Voices, copy its Voice ID and paste it here."));
+
+        section(box, "Appearance");
+        final boolean[] night = {th.night};
+        final Button themeBtn = smallButton(box, "", null);
+        themeBtn.setText(night[0] ? "Theme: Night (black & gold)" : "Theme: Light (white & gold)");
+        themeBtn.setOnClickListener(v -> { night[0] = !night[0]; themeBtn.setText(night[0] ? "Theme: Night (black & gold)" : "Theme: Light (white & gold)"); });
+        final int[] scaleIdx = {1};
+        float curScale = textScale();
+        for (int i = 0; i < TEXT_SCALES.length; i++) if (Math.abs(TEXT_SCALES[i] - curScale) < 0.01f) scaleIdx[0] = i;
+        final Button sizeBtn = smallButton(box, "Text size: " + TEXT_SCALE_NAMES[scaleIdx[0]], null);
+        sizeBtn.setOnClickListener(v -> showThemed(themedDialog("Text size").setItems(TEXT_SCALE_NAMES, (d, w) -> {
+            scaleIdx[0] = w; sizeBtn.setText("Text size: " + TEXT_SCALE_NAMES[w]);
+        })));
+
+        section(box, "Security");
+        final int[] lockIdx = {0};
+        int curLock = prefs.getInt("lockTimeout", 0);
+        for (int i = 0; i < LOCK_TIMEOUTS.length; i++) if (LOCK_TIMEOUTS[i] == curLock) lockIdx[0] = i;
+        final Button lockBtn = smallButton(box, "Lock: " + LOCK_TIMEOUT_NAMES[lockIdx[0]], null);
+        lockBtn.setOnClickListener(v -> showThemed(themedDialog("Lock when I leave the app").setItems(LOCK_TIMEOUT_NAMES, (d, w) -> {
+            lockIdx[0] = w; lockBtn.setText("Lock: " + LOCK_TIMEOUT_NAMES[w]);
+        })));
+
+        section(box, "Images & video");
+        final EditText imgUrl = field(box, "Image base URL", prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL), false);
+        final EditText imgKey = field(box, "Image API key (blank = use API key above)", prefs.getString("imageApiKey", ""), true);
+        section(box, "FLUX schnell pictures (same as Sev)");
+        box.addView(dialogTextSmall("Draws a native 1024×1024 picture with Cloudflare Workers AI FLUX.1 schnell. No upscaling. Uses the Workers AI free tier (Sev: resets daily at 00:00 UTC). Needs CF_ACCOUNT_ID and CF_API_TOKEN — not the OpenRouter key. Existing picture and video models above are unchanged."));
+        final EditText cfAcct = field(box, "Cloudflare account ID (CF_ACCOUNT_ID)", prefs.getString("cfAccountId", ""), false);
+        final EditText cfTok = field(box, "Cloudflare API token (CF_API_TOKEN)", prefs.getString("cfApiToken", ""), true);
+        final EditText vidUrl = field(box, "Video base URL", prefs.getString("videoBaseUrl", DEFAULT_VIDEO_BASE_URL), false);
+        final EditText vidKey = field(box, "Video API key (blank = use API key above, OpenRouter only)", prefs.getString("videoApiKey", ""), true);
+        final EditText vidSecs = field(box, "Video length (seconds)", prefs.getString("videoSeconds", DEFAULT_VIDEO_SECONDS), false);
+        vidSecs.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final EditText vidRes = field(box, "Video resolution (e.g. 480p, 720p)", prefs.getString("videoRes", DEFAULT_VIDEO_RES), false);
+        final EditText vidAspect = field(box, "Video aspect ratio (e.g. 9:16, 16:9)", prefs.getString("videoAspect", DEFAULT_VIDEO_ASPECT), false);
+        box.addView(dialogTextSmall("Video generation is opt-in and has no default model (OpenRouter listed no free video model, catalog checked 29 Nov 2026). Pick a video model above if you want clips. Images and video that go through OpenRouter cost credits. Both always show a price and ask before anything is made."));
+
+        section(box, "Your data");
+        smallButton(box, "Export this chat (.txt / .md)…", v -> exportChat());
+        smallButton(box, "Back up chats & settings…", v -> startBackup());
+        smallButton(box, "Restore from a backup…", v -> startRestore());
+        smallButton(box, "Usage…", v -> showUsage());
+        smallButton(box, "About Great Source AI", v -> showAbout());
+        box.addView(dialogTextSmall("OpenRouter (default): https://openrouter.ai/api/v1\nAny OpenAI-compatible service works; type any model slug."));
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showThemed(themedDialog("Settings").setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    float newScale = TEXT_SCALES[scaleIdx[0]];
+                    boolean recreateNeeded = night[0] != th.night || Math.abs(newScale - textScale()) > 0.01f;
+                    String chatModel = model.getText().toString().trim();
+                    if (chatModel.isEmpty() || RetiredVendor.isChatModel(chatModel)) chatModel = DEFAULT_MODEL;
+                    String vModel = vidModel.getText().toString().trim();
+                    if (RetiredVendor.isVideoModel(vModel)) vModel = DEFAULT_VIDEO_MODEL;
+                    String bUrl = url.getText().toString().trim();
+                    if (bUrl.isEmpty() || RetiredVendor.isBaseUrl(bUrl)) bUrl = DEFAULT_BASE_URL;
+                    prefs.edit()
+                            .putString("apiKey", key.getText().toString().trim())
+                            .putString("baseUrl", bUrl)
+                            .putString("model", chatModel)
+                            .putString("system", sys.getText().toString())
+                            .putBoolean("autoRead", autoRead.isChecked())
+                            .putString("micMode", contMic[0] ? "continuous" : "tap")
+                            .putFloat("pauseSec", pauseS[0])
+                            .putBoolean("muteBeep", muteBeep.isChecked())
+                            .putString("elevenKey", elKey.getText().toString().trim())
+                            .putString("elevenVoice", elVoice.getText().toString().trim())
+                            .putBoolean("localThink", localThink.isChecked())
+                            .putBoolean("followups", followups.isChecked())
+                            .putBoolean("muiControl", muiCtl.isChecked())
+                            .putBoolean("muiManageSecrets", muiSecrets.isChecked())
+                            .putBoolean("webTools", webTools.isChecked())
+                            .putBoolean("bgAnim", bgAnim.isChecked())
+                            .putBoolean("startOnBoot", boot.isChecked())
+                            .putBoolean("bargeIn", barge.isChecked())
+                            .putString("theme", night[0] ? "night" : "light")
+                            .putFloat("textScale", newScale)
+                            .putInt("lockTimeout", LOCK_TIMEOUTS[lockIdx[0]])
+                            .putString("imageModel", imgModel.getText().toString().trim())
+                            .putString("imageBaseUrl", imgUrl.getText().toString().trim())
+                            .putString("imageApiKey", imgKey.getText().toString().trim())
+                            .putString("cfAccountId", cfAcct.getText().toString().trim())
+                            .putString("cfApiToken", cfTok.getText().toString().trim())
+                            .putString("videoModel", vModel)
+                            .putString("videoBaseUrl", vidUrl.getText().toString().trim())
+                            .putString("videoApiKey", vidKey.getText().toString().trim())
+                            .putString("videoSeconds", vidSecs.getText().toString().trim())
+                            .putString("videoRes", vidRes.getText().toString().trim())
+                            .putString("videoAspect", vidAspect.getText().toString().trim())
+                            .remove(RetiredVendor.leftoverKeyPref())
+                            .apply();
+                    if (chat != null) { chat.accent = accentHold[0]; store.save(chat); }
+                    imagePriceCache = null;
+                    if (sky != null) sky.setAllowMotion(bgAnim.isChecked());
+                    if (recreateNeeded) {
+                        if (busy || videoRunning) { toast("Theme/text size will apply after the current task — reopen Settings and Save"); return; }
+                        saveDraft();
+                        skipLockOnRecreate = true;
+                        recreate();
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    // =====================================================================================
+    // v4.6: on-device model setup, Privacy
+    // =====================================================================================
+
+    /** One selector: "<kind> model" field, Choose (same overall list), Add / Delete. Saved on Settings › Save into its own key. */
+    private final List<EditText> selectorFields = new ArrayList<>();   // Chat / Video / Pictures fields of the open Settings
+
+    private EditText modelSelector(LinearLayout box, final String kind, String current, final String kindDefault) {
+        final EditText f = field(box, kind + " model", current, false);
+        final boolean chat = "Chat".equals(kind);
+        if (chat) selectorFields.clear();          // a new Settings dialog: forget the old one's fields
+        f.setTag(chat ? null : kindDefault);       // what this selector falls back to if its model is deleted
+        selectorFields.add(f);
+        smallButton(box, "Choose " + kind.toLowerCase(Locale.US) + " model\u2026", v -> {
+            final List<String> slugs = new ArrayList<>(Arrays.asList(pickSlugs()));
+            final List<String> labels = new ArrayList<>(Arrays.asList(pickLabels()));
+            if (!chat && kindDefault != null && !kindDefault.isEmpty() && !slugs.contains(kindDefault)) { slugs.add(0, kindDefault); labels.add(0, kindDefault + " (default " + kind.toLowerCase(Locale.US) + " model)"); }
+            showThemed(themedDialog(kind + " model").setItems(labels.toArray(new String[0]), (d, which) -> {
+                String sl = slugs.get(which);
+                f.setText(sl);
+                if (chat && LocalLlm.isLocal(sl)) {
+                    LocalLlm.Spec sp = LocalLlm.spec(this, sl);
+                    if (sp != null && !LocalLlm.downloaded(this, sp)) confirmModelDownload(sp, true);
+                }
+                if (!chat && LocalLlm.isLocal(sl)) toast("On-device models only chat. " + kind + " from an on-device model: not connected yet");
+            }));
+        });
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(row);
+        smallButton(row, "Add a model\u2026", v -> showAddModel(f));
+        smallButton(row, "Delete a model\u2026", v -> showDeleteModel(f, chat ? null : kindDefault));
+        return f;
+    }
+
+    private String[] pickSlugs() {
+        List<String> o = new ArrayList<>();
+        for (Models.Entry e : Models.visible(this)) o.add(e.slug);
+        return o.toArray(new String[0]);
+    }
+
+    private String[] pickLabels() {
+        List<String> o = new ArrayList<>();
+        for (Models.Entry e : Models.visible(this)) o.add(e.label);
+        return o.toArray(new String[0]);
+    }
+
+    // ---- v4.8: Add a model / Delete a model ----
+
+    private void showAddModel(final EditText modelField) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        box.addView(dialogTextSmall("OpenRouter model: type its id, e.g. meta-llama/llama-3.3-70b-instruct:free (free ones end in :free; others use your paid credits).\n\n"
+                + "On-device model: paste a Hugging Face link to a .gguf file. It downloads once (size shown first) and runs on this phone. "
+                + "Small chat models (about 0.5\u20132B, Q4_K_M) in the ChatML format, like Qwen, work best."));
+        final EditText id = field(box, "Model id or Hugging Face .gguf link", "", false);
+        final EditText sha = field(box, "sha256 of the .gguf (optional, on-device only)", "", false);
+        List<String> hid = Models.hidden(this);
+        AlertDialog.Builder b = themedDialog("Add a model").setView(box)
+                .setPositiveButton("Add", (d, w) -> {
+                    String t = id.getText().toString().trim();
+                    if (t.startsWith("http")) {
+                        try {
+                            LocalLlm.Spec sp = Models.addLocal(this, t, sha.getText().toString());
+                            if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added local " + sp.slug + " url=" + sp.url);
+                            boolean chatRow = modelField.getTag() == null;   // Video / Pictures rows carry their default as the tag
+                            if (chatRow) modelField.setText(sp.slug);
+                            else toast("Added. On-device models only chat: pick it under Chat model. Video/pictures from it: not connected yet");
+                            confirmModelDownload(sp, chatRow);
+                        } catch (Exception ex) { if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model add failed raw=[" + t + "] " + ex.getMessage()); showThemed(themedDialog("Couldn't add it").setView(dialogText(errText(ex))).setPositiveButton("OK", null)); }
+                    } else {
+                        String err = Models.addCloud(this, t);
+                        if (err != null) { showThemed(themedDialog("Couldn't add it").setView(dialogText(err)).setPositiveButton("OK", null)); return; }
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added cloud " + t);
+                        modelField.setText(t);
+                        toast("Added " + t + ". Tap Save to use it.");
+                    }
+                })
+                .setNegativeButton("Cancel", null);
+        if (!hid.isEmpty()) b.setNeutralButton("Restore hidden (" + hid.size() + ")", (d, w) -> { Models.restoreHidden(this); toast("Built-in models restored"); });
+        showThemed(b);
+    }
+
+    private void showDeleteModel(final EditText modelField, final String fallback) {
+        final List<Models.Entry> vis = Models.visible(this);
+        if (vis.size() <= 1) {
+            showThemed(themedDialog("Delete a model").setView(dialogText("You need at least one model, so the last one can't be deleted. Add another model first."))
+                    .setPositiveButton("OK", null));
+            return;
+        }
+        String[] labels = new String[vis.size()];
+        for (int i = 0; i < vis.size(); i++) labels[i] = vis.get(i).label;
+        showThemed(themedDialog("Delete a model").setItems(labels, (d, which) -> {
+            final Models.Entry e = vis.get(which);
+            LocalLlm.Spec sp = e.local ? LocalLlm.spec(this, e.slug) : null;
+            long bytes = 0;
+            if (sp != null) for (File f : new File[]{LocalLlm.modelFile(this, sp), new File(LocalLlm.modelFile(this, sp).getPath() + ".part")}) if (f.exists()) bytes += f.length();
+            String msg = "Delete " + e.label + "?\n\n\u2022 It's removed from your model list."
+                    + (e.local ? (bytes > 0 ? "\n\u2022 Its downloaded file (" + String.format(Locale.US, "%,d MB", bytes / 1048576) + ") is deleted to free space." : "\n\u2022 It has no downloaded file on this phone.") : "")
+                    + (e.builtin ? "\n\u2022 It's a built-in model: you can bring it back with Add a model \u203a Restore hidden." : "");
+            showThemed(themedDialog("Delete this model?").setView(dialogText(msg))
+                    .setPositiveButton("Delete", (d2, w2) -> {
+                        Models.Removal r = Models.remove(this, e.slug);
+                        if (r.error != null) { showThemed(themedDialog("Not deleted").setView(dialogText(r.error)).setPositiveButton("OK", null)); return; }
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model deleted " + e.slug + " freed=" + r.freed + " now=" + prefs.getString("model", ""));
+                        for (EditText sf : selectorFields) if (e.slug.equals(sf.getText().toString().trim()))   // every selector that showed it, not just this one
+                            sf.setText(sf.getTag() instanceof String ? (String) sf.getTag() : prefs.getString("model", Models.visible(this).get(0).slug));
+                        toast("Deleted" + (r.freed > 0 ? " (" + String.format(Locale.US, "%,d MB", r.freed / 1048576) + " freed)" : ""));
+                    })
+                    .setNegativeButton("Cancel", null));
+        }));
+    }
+
+    /** Download confirmation for an added on-device model: shows the size first, then uses the same resumable, verified downloader. */
+    private void confirmModelDownload(final LocalLlm.Spec sp, final boolean select) {
+        if (LocalLlm.unsupportedReason() != null) { showThemed(themedDialog("On-device model").setView(dialogText(LocalLlm.unsupportedReason())).setPositiveButton("OK", null)); return; }
+        final TextView t = dialogText("Checking the file size on Hugging Face\u2026");
+        final AlertDialog dlg = showThemed(themedDialog("Download " + sp.label + "?").setView(t)
+                .setPositiveButton("Download", (d, w) -> startModelDownload(sp, select))
+                .setNegativeButton("Not now", null));
+        new Thread(() -> {
+            long size = sp.size;
+            if (size <= 0) {
+                NetPolicy.modelDownload = true;   // the allowlist opens huggingface.co only for this check
+                try { size = LocalLlm.probeSize(sp.url); } finally { NetPolicy.modelDownload = false; }
+                if (size > 0) { sp.size = size; Models.saveSize(this, sp.slug, size); }
+            }
+            final long fs = size;
+            runOnUiThread(() -> t.setText("\u2022 Size: " + (fs > 0 ? sp.sizeText() + " (one time)" : "unknown (Hugging Face didn't say; shown when the download starts)")
+                    + ", from Hugging Face (huggingface.co).\n\u2022 " + (sp.sha256 != null ? "Checked against the sha256 you entered after download." : "No sha256 given: only the GGUF format and size are checked.")
+                    + "\n\u2022 Runs on this phone, free, offline, no daily limit. Wi-Fi recommended."));
+        }).start();
+    }
+
+    private void startModelDownload(final LocalLlm.Spec spec, final boolean select) {
+        if (NetPolicy.modelDownload) { toast("The download is already running"); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        final TextView label = dialogText("Starting…");
+        box.addView(label);
+        final android.widget.ProgressBar bar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+        box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)));
+        box.addView(dialogTextSmall("Keep the app open. If it stops, tap Download again and it resumes where it left off."));
+        final boolean[] cancel = {false};
+        final AlertDialog dlg = showThemed(themedDialog("Downloading the on-device model").setView(box)
+                .setNegativeButton("Cancel", (d, w) -> cancel[0] = true));
+        if (dlg != null) dlg.setCancelable(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        NetPolicy.modelDownload = true;
+        new Thread(() -> {
+            String err = null;
+            try {
+                LocalLlm.download(this, spec, new LocalLlm.Progress() {
+                    @Override public void onProgress(long done, long total) {
+                        runOnUiThread(() -> {
+                            if (total <= 0) { bar.setIndeterminate(true); label.setText(String.format(Locale.US, "%.0f MB downloaded", done / 1048576.0)); return; }
+                            bar.setIndeterminate(false);
+                            bar.setProgress((int) (done * 1000 / Math.max(1, total)));
+                            label.setText(String.format(Locale.US, "%.0f of %.0f MB (%d%%)", done / 1048576.0, total / 1048576.0, done * 100 / Math.max(1, total)));
+                        });
+                    }
+                    @Override public boolean cancelled() { return cancel[0]; }
+                });
+            } catch (InterruptedException ie) { err = "cancelled"; }
+            catch (Exception e) { err = e instanceof Net.HttpError ? friendly(e) : errText(e); }
+            finally { NetPolicy.modelDownload = false; }
+            final String fe = err;
+            runOnUiThread(() -> {
+                if (!talkActive && !dialogueActive) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (dlg != null && dlg.isShowing()) try { dlg.dismiss(); } catch (Exception ignored) {}
+                if (fe == null) {
+                    if (select) prefs.edit().putString("model", spec.slug).apply();   // only when started for Chat; never touches Video / Pictures
+                    showThemed(themedDialog("Ready").setView(dialogText(select ? "The on-device model is downloaded and selected. Ask anything; the first answer takes a few extra seconds while it loads."
+                            : "The on-device model is downloaded. To use it, pick it under Settings \u203a Chat model."))
+                            .setPositiveButton("OK", null));
+                } else if (!"cancelled".equals(fe)) {
+                    showThemed(themedDialog("Download stopped").setView(dialogText(fe + "\n\nTap Download again to resume."))
+                            .setPositiveButton("Try again", (d, w) -> startModelDownload(spec, select)).setNegativeButton("Close", null));
+                } else toast("Download paused; it resumes next time");
+            });
+        }).start();
+    }
+
+    private void refreshPrivatePill() {
+        if (privatePill == null) return;
+        boolean on = NetPolicy.privateMode();
+        privatePill.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (usagePill != null) usagePill.setVisibility(on ? View.GONE : View.VISIBLE);
+    }
+
+    private void showPrivacy() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        final CheckBox priv = checkbox(Features.PRIVATE_MODE ? box : new LinearLayout(this), "\uD83D\uDD12 Private mode: on-device model only, no network at all (except the one-time model download), offline speech recognition and offline voices", prefs.getBoolean("privateMode", false));
+        final CheckBox deny = checkbox(box, "OpenRouter: only use providers that don't store or train on my prompts (data_collection: deny)", prefs.getBoolean("denyDataCollection", true));
+        final CheckBox web = checkbox(box, "Allow pictures from the web (image links in replies, Wikimedia Commons). Off = blocked", prefs.getBoolean("allowWebImages", false));
+        box.addView(dialogTextSmall("Honest note: with a cloud model, what you type or say is sent to OpenRouter and the model's provider to get an answer. "
+                + (Features.PRIVATE_MODE ? "Only the on-device model (or Private mode) keeps everything on the phone. Google's online voices and online speech recognition "
+                + "also send text or audio to Google; Private mode uses offline ones. "
+                : Features.LOCAL ? "Only the on-device model keeps your chat on the phone (Settings \u203A Choose model). "
+                + "Google's online voices and speech recognition send text or audio to Google. "
+                : "Google's online voices and speech recognition send text or audio to Google. "
+                + "A fully on-device, offline mode is coming in the next update. ")
+                + "The app has no analytics, ads or crash reporting."));
+        section(box, "Allowed right now");
+        StringBuilder sb = new StringBuilder();
+        for (String h : NetPolicy.allowedNow()) sb.append("\u2022 ").append(h).append('\n');
+        box.addView(dialogTextSmall(sb.length() == 0 ? "Nothing (Private mode)." : sb.toString().trim()));
+        section(box, "Recently blocked");
+        List<String> bl = NetPolicy.recentBlocks();
+        StringBuilder bs = new StringBuilder();
+        for (String b : bl) bs.append(b).append('\n');
+        box.addView(dialogTextSmall(bl.isEmpty() ? "Nothing blocked since the app started." : bs.toString().trim()));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showThemed(themedDialog("Privacy").setView(sv)
+                .setPositiveButton("Save", (d, w) -> {
+                    boolean turningOn = priv.isChecked() && !prefs.getBoolean("privateMode", false);
+                    prefs.edit().putBoolean("privateMode", priv.isChecked()).putBoolean("denyDataCollection", deny.isChecked())
+                            .putBoolean("allowWebImages", web.isChecked()).apply();
+                    refreshPrivatePill();
+                    applyVoice();
+                    if (turningOn && Models.firstLocal(this, true) == null) showThemed(themedDialog("Private mode").setView(dialogText("Private mode answers only with an on-device model, and none is downloaded yet. Add one in Settings \u203a Add a model (paste a Hugging Face .gguf link).")).setPositiveButton("OK", null));
+                    else toast(priv.isChecked() ? "Private mode on" : "Saved");
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private CheckBox checkbox(LinearLayout box, String text, boolean checked) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(text);
+        cb.setTextColor(th.dialogText);
+        cb.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
+        cb.setChecked(checked);
+        box.addView(cb);
+        return cb;
+    }
+
+    private void showOverflow(View anchor) {
+        PopupMenu pm = new PopupMenu(this, anchor);
+        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library"};
+        for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 0: newChat(); break;
+                case 1: showHistory(); break;
+                case 2: exportChat(); break;
+                case 3: showUsage(); break;
+                case 4: showVoicePicker(); break;
+                case 5: showSettings(); break;
+                case 6: showAbout(); break;
+                case 8: dialogueInNewChat = true; openDialogue(); break;
+                case 9: showMemory(); break;
+                case 10: showPrivacy(); break;
+                case 11: shareAllMedia(); break;
+                case 12: showPictureLibrary(); break;
+                default: stopTalk(); showLock(); break;
+            }
+            return true;
+        });
+        pm.show();
+    }
+
+    // =====================================================================================
+    // Export, backup/restore, about
+    // =====================================================================================
+
+    private void exportChat() {
+        if (chat.messages.isEmpty()) { toast("Nothing to export yet"); return; }
+        showThemed(themedDialog("Export this chat").setItems(new String[]{"Plain text (.txt)", "Markdown (.md)"}, (d, w) -> {
+            boolean md = w == 1;
+            StringBuilder sb = new StringBuilder();
+            SimpleDateFormat f = new SimpleDateFormat("MMM d, yyyy h:mm a", Locale.US);
+            sb.append(md ? "# " : "").append(chat.title).append("\n").append("Great Source AI · exported ").append(f.format(new Date())).append("\n\n");
+            for (ChatStore.Message m : chat.messages) {
+                switch (m.role) {
+                    case "user": sb.append(md ? "**You:** " : "You: ").append(m.text).append(m.attach != null ? " [photo attached]" : "").append("\n\n"); break;
+                    case "assistant": sb.append(md ? "**Great Source" + (m.model != null ? " (" + m.model + ")" : "") + ":**\n\n" + m.text : "Great Source: " + Reply.plain(m.text)).append("\n\n"); break;
+                    case "image": sb.append("[image generated] prompt: ").append(m.text).append("\n\n"); break;
+                    case "video": sb.append("[video generated] prompt: ").append(m.text).append("\n\n"); break;
+                    default: break;
+                }
+            }
+            String safe = chat.title.replaceAll("[^A-Za-z0-9 _-]", "").trim().replace(' ', '-');
+            if (safe.isEmpty()) safe = "chat";
+            if (safe.length() > 40) safe = safe.substring(0, 40);
+            String name = "GreatSourceAI-" + safe + "-" + stamp() + (md ? ".md" : ".txt");
+            try {
+                writeDownloadUri(name, md ? "text/markdown" : "text/plain", sb.toString().getBytes("UTF-8"));
+                toast("Saved " + name + " to " + downloadsLabel());
+            } catch (Exception e) { addSystem("Export error: " + errText(e), null); }
+        }));
+    }
+
+    private static final String[] SECRET_PREFS = {"apiKey", "imageApiKey", "videoApiKey", "elevenKey", "gcloudKey", "cfApiToken", "cfAccountId"};
+    private static boolean isSecretPrefName(String k) {
+        if (k == null) return false;
+        if (k.equals(RetiredVendor.leftoverKeyPref())) return true;
+        for (String s : SECRET_PREFS) if (s.equals(k)) return true;
+        return false;
+    }
+
+    private void startBackup() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/zip");
+        i.putExtra(Intent.EXTRA_TITLE, "GreatSourceAI-backup-" + stamp() + ".zip");
+        startForResult(i, REQ_BACKUP);
+    }
+
+    private void startRestore() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startForResult(i, REQ_RESTORE);
+    }
+
+    private void writeBackup(final Uri uri) {
+        saveDraft();
+        new Thread(() -> {
+            String err = null; int chats = 0;
+            try (OutputStream os = getContentResolver().openOutputStream(uri);
+                 java.util.zip.ZipOutputStream zo = new java.util.zip.ZipOutputStream(os)) {
+                JSONObject s = new JSONObject();
+                for (Map.Entry<String, ?> e : prefs.getAll().entrySet()) {
+                    if (isSecretPrefName(e.getKey())) continue; // keys are never put in backups
+                    Object v = e.getValue();
+                    s.put(e.getKey(), new JSONObject().put("t", v instanceof Boolean ? "b" : v instanceof Integer ? "i" : v instanceof Float ? "f" : v instanceof Long ? "l" : "s").put("v", String.valueOf(v)));
+                }
+                zo.putNextEntry(new java.util.zip.ZipEntry("settings.json"));
+                zo.write(s.toString(2).getBytes("UTF-8"));
+                zo.closeEntry();
+                File[] cs = new File(getFilesDir(), "chats").listFiles();
+                if (cs != null) for (File f : cs) {
+                    if (!f.getName().endsWith(".json")) continue;
+                    zo.putNextEntry(new java.util.zip.ZipEntry("chats/" + f.getName()));
+                    zo.write(ChatStore.read(f));
+                    zo.closeEntry();
+                    chats++;
+                }
+                File[] ms = store.mediaDir().listFiles();
+                if (ms != null) for (File f : ms) {
+                    zo.putNextEntry(new java.util.zip.ZipEntry("media/" + f.getName()));
+                    zo.write(ChatStore.read(f));
+                    zo.closeEntry();
+                }
+            } catch (Exception e) { err = errText(e); }
+            final String fe = err; final int n = chats;
+            runOnUiThread(() -> toast(fe == null ? "Backed up " + n + " chats + settings (API keys are not included)" : "Backup failed: " + fe));
+        }).start();
+    }
+
+    private void confirmRestore(final Uri uri) {
+        if (guardBusy()) return;
+        showThemed(themedDialog("Restore this backup?")
+                .setView(dialogText("Chats in the backup are added (same chats are replaced) and settings are restored. Your API keys stay as they are."))
+                .setPositiveButton("Restore", (d, w) -> readBackup(uri))
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void readBackup(final Uri uri) {
+        new Thread(() -> {
+            String err = null; int chats = 0;
+            try (InputStream is = getContentResolver().openInputStream(uri);
+                 java.util.zip.ZipInputStream zi = new java.util.zip.ZipInputStream(is)) {
+                java.util.zip.ZipEntry e;
+                boolean sawSettings = false;
+                while ((e = zi.getNextEntry()) != null) {
+                    String n = e.getName();
+                    if (e.isDirectory() || n.contains("..") || n.contains("\\")) continue;
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] buf = new byte[32768]; int r;
+                    while ((r = zi.read(buf)) > 0) bo.write(buf, 0, r);
+                    byte[] data = bo.toByteArray();
+                    String base = n.substring(n.lastIndexOf('/') + 1);
+                    if (base.isEmpty()) continue;
+                    if (n.equals("settings.json")) {
+                        sawSettings = true;
+                        JSONObject s = new JSONObject(new String(data, "UTF-8"));
+                        SharedPreferences.Editor ed = prefs.edit();
+                        Iterator<String> it = s.keys();
+                        while (it.hasNext()) {
+                            String k = it.next();
+                            if (isSecretPrefName(k)) continue;
+                            JSONObject o = s.getJSONObject(k);
+                            String t = o.optString("t"), v = o.optString("v");
+                            switch (t) {
+                                case "b": ed.putBoolean(k, Boolean.parseBoolean(v)); break;
+                                case "i": ed.putInt(k, Integer.parseInt(v)); break;
+                                case "f": ed.putFloat(k, Float.parseFloat(v)); break;
+                                case "l": ed.putLong(k, Long.parseLong(v)); break;
+                                default: ed.putString(k, v);
+                            }
+                        }
+                        ed.apply();
+                    } else if (n.startsWith("chats/") && base.endsWith(".json")) {
+                        new JSONObject(new String(data, "UTF-8")); // validate
+                        ChatStore.write(new File(new File(getFilesDir(), "chats"), base), data);
+                        chats++;
+                    } else if (n.startsWith("media/")) {
+                        ChatStore.write(store.mediaFile(base), data);
+                    }
+                }
+                if (!sawSettings && chats == 0) throw new Exception("this file is not a Great Source AI backup");
+            } catch (Exception e) { err = errText(e); }
+            final String fe = err; final int n = chats;
+            runOnUiThread(() -> {
+                if (fe != null) { toast("Restore failed: " + fe); return; }
+                toast("Restored " + n + " chats");
+                skipLockOnRecreate = true;
+                chat = null;
+                recreate();
+            });
+        }).start();
+    }
+
+    private void showAbout() {
+        String text = "Great Source AI " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ") — UNTESTED ON DEVICE\n\n"
+                + "v1.0.3: same FLUX.1 schnell pictures as v1.0.2 (native 1024×1024, no upscaling, card, Pictures/GreatSourceAI). Video generation is opt-in: there is no default video model, because OpenRouter listed no free one (catalog checked 29 Nov 2026). Pick a model in Settings; the price is always shown and confirmed before a clip is made.\n\n"
+                + "A private chat app for OpenAI-compatible services (OpenRouter by default). Chats stay on this phone; "
+                + "the app is locked with your password and hidden from screenshots.\n\n"
+                + "Fonts: Italianno and Cormorant SC, SIL Open Font License 1.1.\n"
+                + "Free photos: Wikimedia Commons (licence and author shown with each photo).\n"
+                + "Motifs: sacred geometry and Akkadian-inspired art (eight-pointed star, rosettes, ziggurats, wedge frieze, winged sun) — decorative, not real script.\n\n"
+                + "Free models allow 50 requests a day; the limit resets at 00:00 UTC (" + Usage.resetLocal() + " your time).";
+        showThemed(themedDialog("About").setView(dialogText(text)).setPositiveButton("Close", null));
+    }
+
+    // =====================================================================================
+    // Activity results
+    // =====================================================================================
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        keepUnlockedOnce = false;
+        if (resultCode != RESULT_OK) return;
+        switch (requestCode) {
+            case REQ_VOICE: {
+                ArrayList<String> r = data == null ? null : data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (r != null && !r.isEmpty()) {
+                    String cur = input.getText().toString();
+                    input.setText(cur.isEmpty() ? r.get(0) : cur + " " + r.get(0));
+                    input.setSelection(input.getText().length());
+                }
+                break;
+            }
+            case REQ_GALLERY:
+                if (data != null && data.getData() != null) importImage(data.getData());
+                break;
+            case REQ_CAMERA: {
+                Object o = data == null || data.getExtras() == null ? null : data.getExtras().get("data");
+                if (o instanceof Bitmap) {
+                    try { setAttachment(saveScaled((Bitmap) o)); } catch (Exception e) { toast("Couldn't attach photo"); }
+                } else toast("No photo returned by the camera app");
+                break;
+            }
+            case REQ_BACKUP:
+                if (data != null && data.getData() != null) writeBackup(data.getData());
+                break;
+            case REQ_RESTORE:
+                if (data != null && data.getData() != null) confirmRestore(data.getData());
+                break;
+            case REQ_INSTALL:
+                if (data != null && data.getData() != null) installFromUri(data.getData());
+                break;
+            default: break;
+        }
+    }
+
+    // =====================================================================================
+    // v1.0.0 MUI control, service, intents
+    // =====================================================================================
+
+    private boolean muiOn() { return prefs.getBoolean("muiControl", true); }
+
+    private void startMuiService() {
+        try {
+            Intent i = new Intent(this, MuiService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
+        } catch (Exception ignored) {}
+    }
+
+    private void stopMuiService() {
+        try { stopService(new Intent(this, MuiService.class)); } catch (Exception ignored) {}
+    }
+
+    private void runMuiActions(final java.util.List<AiControl.Action> acts, final ChatStore.Chat owner) {
+        runMuiStep(acts, 0, new StringBuilder(), owner);
+    }
+
+    private void runMuiStep(final java.util.List<AiControl.Action> acts, final int i, final StringBuilder results, final ChatStore.Chat owner) {
+        if (agentCancelled) { agentSteps = 0; agentCancelled = false; return; }
+        if (i < acts.size()) {
+            String nm = acts.get(i).name;
+            boolean lockAct = "lock_now".equals(nm) || "unlock_now".equals(nm) || "set_lock_code".equals(nm) || "set_lock_timeout".equals(nm);
+            if (locked && !lockAct) { agentSteps = 0; return; }
+        }
+        if (i >= acts.size()) {
+            if (results.length() > 0 && !agentCancelled && agentSteps < 8 && chat == owner && muiOn()) {
+                agentSteps++;
+                requestReply(null, "ACTION RESULTS (from the app, not the user):\n" + results + "\nTell Kate honestly what was done or cancelled. You may issue more [[ACTION:]] tags if needed, or stop.");
+            } else agentSteps = 0;
+            return;
+        }
+        final AiControl.Action a = acts.get(i);
+        final Runnable go = () -> {
+            final boolean net = "web_search".equals(a.name) || "read_page".equals(a.name);
+            if (net) {
+                new Thread(() -> {
+                    String r;
+                    try { r = execMuiAction(a); } catch (Exception ex) { r = "Failed: " + errText(ex); }
+                    final String rr = r;
+                    ui.post(() -> {
+                        results.append("- ").append(a.name).append(": ").append(rr).append('\n');
+                        runMuiStep(acts, i + 1, results, owner);
+                    });
+                }, "mui-web").start();
+            } else {
+                String r;
+                try { r = execMuiAction(a); } catch (Exception ex) { r = "Failed: " + errText(ex); }
+                results.append("- ").append(a.name).append(": ").append(r).append('\n');
+                runMuiStep(acts, i + 1, results, owner);
+            }
+        };
+        boolean secretField = ("type_text".equals(a.name) && MuiAccessibilityService.focusedIsSecret())
+                || ("tap_text".equals(a.name) && MuiAccessibilityService.targetIsSecret(a.get("value") != null ? a.get("value") : a.get("text")));
+        if (a.confirm || secretField) {
+            String body = a.body == null || a.body.isEmpty() ? ("MUI wants to " + a.name.replace('_', ' ') + ".") : a.body;
+            if (secretField) body = "MUI wants to type or tap in a password, PIN, or card field. Confirm only if you asked for this.\n\n" + body;
+            String title = a.title == null || a.title.isEmpty() ? "Do this?" : a.title;
+            if (secretField) title = "Type or tap a password, PIN, or card field?";
+            showThemed(themedDialog(title)
+                    .setView(dialogText(body))
+                    .setPositiveButton("Do this", (d, w) -> go.run())
+                    .setNegativeButton("Cancel", (d, w) -> {
+                        results.append("- ").append(a.name).append(": cancelled by Kate\n");
+                        runMuiStep(acts, i + 1, results, owner);
+                    }));
+        } else go.run();
+    }
+
+    private String execMuiAction(AiControl.Action a) {
+        try {
+            String v = a.get("value"); if (v == null) v = a.get("on"); if (v == null) v = a.get("text"); if (v == null) v = a.get("q"); if (v == null) v = a.get("url"); if (v == null) v = a.get("name");
+            switch (a.name) {
+                case "set_private_mode": prefs.edit().putBoolean("privateMode", on(a)).apply(); refreshPrivatePill(); return "Private mode " + (on(a) ? "on" : "off");
+                case "set_barge_in": prefs.edit().putBoolean("bargeIn", on(a)).apply(); return "Barge-in " + (on(a) ? "on" : "off");
+                case "set_followups": prefs.edit().putBoolean("followups", on(a)).apply(); return "Follow-ups " + (on(a) ? "on" : "off");
+                case "set_twinkle":
+                case "set_bg_anim": prefs.edit().putBoolean("bgAnim", on(a)).apply(); if (sky != null) sky.setAllowMotion(on(a)); return "Moving background " + (on(a) ? "on" : "off");
+                case "set_auto_read": prefs.edit().putBoolean("autoRead", on(a)).apply(); return "Auto-read " + (on(a) ? "on" : "off");
+                case "set_mic_mode": prefs.edit().putString("micMode", (v != null && v.toLowerCase(Locale.US).contains("tap")) ? "tap" : "continuous").apply(); return "Mic mode saved";
+                case "set_pause":
+                    try { prefs.edit().putFloat("pauseSec", Math.max(1.5f, Math.min(6f, Float.parseFloat(v)))).apply(); } catch (Exception e) { return "Need a pause in seconds (1.5–6)"; }
+                    return "Pause set";
+                case "set_mute_beep": prefs.edit().putBoolean("muteBeep", on(a)).apply(); return "Mic beep " + (on(a) ? "hidden" : "on");
+                case "set_local_think": prefs.edit().putBoolean("localThink", on(a)).apply(); return "On-device think " + (on(a) ? "on" : "off");
+                case "set_web_images": prefs.edit().putBoolean("allowWebImages", on(a)).apply(); return "Web pictures " + (on(a) ? "on" : "off");
+                case "set_web_tools": prefs.edit().putBoolean("webTools", on(a)).apply(); return "Web tools " + (on(a) ? "on" : "off");
+                case "set_deny_data": prefs.edit().putBoolean("denyDataCollection", on(a)).apply(); return "Data-collection deny " + (on(a) ? "on" : "off");
+                case "set_theme":
+                    boolean night = v == null || !v.toLowerCase(Locale.US).contains("light");
+                    if (night != th.night) toggleTheme();
+                    return night ? "Dark mode" : "Light mode";
+                case "set_text_size":
+                    int idx = 1;
+                    for (int i = 0; i < TEXT_SCALE_NAMES.length; i++) if (TEXT_SCALE_NAMES[i].equalsIgnoreCase(v) || String.valueOf(TEXT_SCALES[i]).equals(v)) idx = i;
+                    prefs.edit().putFloat("textScale", TEXT_SCALES[idx]).apply();
+                    return "Text size " + TEXT_SCALE_NAMES[idx] + " (applies after you leave Settings or reopen the app)";
+                case "set_accent":
+                    if (chat == null) return "No chat";
+                    chat.accent = Accent.get(v).id; store.save(chat); renderTabs(); renderAll();
+                    return "Accent set to " + Accent.get(v).label;
+                case "list_models": {
+                    StringBuilder sb = new StringBuilder();
+                    for (Models.Entry e : Models.visible(this)) sb.append("- ").append(e.label).append('\n');
+                    return sb.toString();
+                }
+                case "switch_model":
+                    if (v == null || v.isEmpty()) return "No model given";
+                    prefs.edit().putString("model", v).apply();
+                    return "Chat model set to " + v;
+                case "add_cloud_model": {
+                    String err = Models.addCloud(this, v); return err == null ? "Added " + v : err;
+                }
+                case "add_local_model":
+                    try { Models.addLocal(this, v, a.get("sha256")); return "Added on-device model. Kate still has to confirm the download."; }
+                    catch (Exception ex) { return errText(ex); }
+                case "remove_model": {
+                    Models.Removal r = Models.remove(this, v); return r.error != null ? r.error : "Removed " + v;
+                }
+                case "list_memory": {
+                    java.util.List<String> items = Memory.all(this);
+                    if (items.isEmpty()) return "Memory is empty";
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < items.size(); i++) sb.append(i + 1).append(". ").append(items.get(i)).append('\n');
+                    return sb.toString();
+                }
+                case "add_memory": return Memory.add(this, v) ? "Remembered: " + v : "Already remembered or empty";
+                case "remove_memory":
+                    try { Memory.remove(this, Integer.parseInt(v) - 1); return "Removed memory " + v; }
+                    catch (Exception ex) { return "Give the memory number from the list"; }
+                case "clear_memory":
+                    while (!Memory.all(this).isEmpty()) Memory.remove(this, 0);
+                    return "All memory cleared";
+                case "new_chat": newChat(); return "Opened a new chat";
+                case "open_chat":
+                case "search_chats": {
+                    String q = v == null ? "" : v.toLowerCase(Locale.US);
+                    for (ChatStore.Chat c : store.all()) if (c.haystack().contains(q) || (c.title != null && c.title.toLowerCase(Locale.US).contains(q))) {
+                        if (!openTabs.contains(c.id)) openTabs.add(c.id);
+                        showChat(c);
+                        return "Opened “" + c.title + "”";
+                    }
+                    return "No chat matched";
+                }
+                case "rename_chat":
+                    if (chat == null || v == null || v.trim().isEmpty()) return "No title";
+                    chat.title = v.trim(); chat.customTitle = true; store.save(chat); renderTabs(); return "Renamed to " + chat.title;
+                case "pin_chat":
+                    if (chat == null) return "No chat";
+                    chat.pinned = v == null || on(a) || !"unpin".equalsIgnoreCase(v);
+                    store.save(chat); renderTabs(); return chat.pinned ? "Pinned" : "Unpinned";
+                case "close_tab":
+                    if (chat != null) closeTab(chat);
+                    return "Closed the tab";
+                case "delete_chat":
+                    if (chat != null) { ChatStore.Chat c = chat; store.delete(c); c.messages.clear(); closeTab(c); return "Chat deleted"; }
+                    return "No chat";
+                case "export_chat": exportChat(); return "Opened the export picker";
+                case "backup": startBackup(); return "Opened the backup picker";
+                case "restore": startRestore(); return "Opened the restore picker";
+                case "save_media":
+                case "save_all_media": shareAllOrSave(false); return "Saving pictures and videos from this chat";
+                case "share_media":
+                case "share_all_media": shareAllMedia(); return "Opened the share sheet";
+                case "share_text":
+                    shareText(v != null ? v : (chat != null && !chat.messages.isEmpty() ? Reply.plain(chat.messages.get(chat.messages.size()-1).text) : ""));
+                    return "Opened the share sheet for text";
+                case "offer_image":
+                    if (v != null) confirmImage(v, () -> {});
+                    onImage();
+                    return "Opened the picture prompt (price confirm still required)";
+                case "offer_video": onVideo(); return "Opened the video prompt (price confirm still required)";
+                case "start_talk": startTalk(); return "Talk mode started";
+                case "stop_talk": stopTalk(); return "Talk mode stopped";
+                case "open_dialogue": openDialogue(); return "Open Dialogue started";
+                case "close_dialogue": endDialogue(true); return "Open Dialogue closed";
+                case "stop_speaking": stopSpeaking(); return "Stopped speaking";
+                case "read_aloud":
+                    if (chat != null && !chat.messages.isEmpty()) speak(Reply.plain(chat.messages.get(chat.messages.size()-1).text), null);
+                    return "Reading the last reply";
+                case "read_system_prompt": return prefs.getString("system", DEFAULT_SYSTEM);
+                case "set_system_prompt": prefs.edit().putString("system", v == null ? "" : v).apply(); return "System prompt updated";
+                case "open_settings": showSettings(); return "Opened Settings";
+                case "open_memory": showMemory(); return "Opened Memory";
+                case "open_history": showHistory(); return "Opened All chats";
+                case "open_usage": showUsage(); return "Opened Usage";
+                case "open_about": showAbout(); return "Opened About";
+                case "open_privacy": showPrivacy(); return "Opened Privacy";
+                case "open_voice": showVoicePicker(); return "Opened Voice";
+                case "lock_now": stopTalk(); showLock(); return "Locked the app";
+                case "unlock_now":
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    applyUnlock();
+                    return "Unlocked the app";
+                case "set_lock_code": {
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    if (v == null || v.isEmpty()) return "No new lock code given";
+                    String hash = sha256(v);
+                    if (hash.isEmpty()) return "Couldn't store the new lock code";
+                    prefs.edit().putString("lockHash", hash).apply();
+                    return "Lock code updated. The previous code no longer works.";
+                }
+                case "list_keys":
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    return listKeysForMui();
+                case "get_key":
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    return getKeyForMui(a.get("name") != null ? a.get("name") : v);
+                case "set_key": {
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    String kn = resolveKeyPref(a.get("name"));
+                    String kv = a.get("value"); if (kv == null) kv = a.get("key"); if (kv == null) kv = a.get("text");
+                    if (kn == null) return "Unknown key name";
+                    if (kv == null) return "No key value given";
+                    prefs.edit().putString(kn, kv).apply();
+                    return "Set " + kn + " to " + AiControl.maskSecret(kv) + ". Do not recite the full value in the visible reply.";
+                }
+                case "get_base_url": {
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    String un = resolveUrlPref(a.get("name") != null ? a.get("name") : v);
+                    if (un == null) return "Unknown base URL name";
+                    String def = "baseUrl".equals(un) ? DEFAULT_BASE_URL : "";
+                    return un + "=" + prefs.getString(un, def);
+                }
+                case "set_base_url": {
+                    if (!muiSecretsOn()) return "Kate turned off “Let MUI manage keys & passwords.”";
+                    String un = resolveUrlPref(a.get("name"));
+                    String uv = a.get("value"); if (uv == null) uv = a.get("url"); if (uv == null) uv = v;
+                    if (un == null) return "Unknown base URL name";
+                    if (uv == null || uv.trim().isEmpty()) return "No URL given";
+                    prefs.edit().putString(un, uv.trim()).apply();
+                    return "Set " + un + " to " + uv.trim();
+                }
+                case "set_manage_secrets":
+                    prefs.edit().putBoolean("muiManageSecrets", on(a)).apply();
+                    return "Let MUI manage keys & passwords: " + (on(a) ? "on" : "off");
+                case "set_lock_timeout": {
+                    int sec = 0;
+                    if (v != null) {
+                        if (v.contains("30")) sec = 30; else if (v.contains("1 min")) sec = 60; else if (v.contains("5")) sec = 300; else if (v.contains("15")) sec = 900;
+                        else try { sec = Integer.parseInt(v.replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
+                    }
+                    prefs.edit().putInt("lockTimeout", sec).apply();
+                    return "Lock timeout saved";
+                }
+                case "generate_picture":
+                case "draw_picture": {
+                    if (v == null || v.trim().isEmpty()) return "No picture prompt";
+                    final String picPrompt = v.trim();
+                    ui.post(() -> confirmFluxPicture(picPrompt, () -> startFluxPicture(picPrompt)));
+                    return "Asked Kate to confirm drawing that picture (FLUX schnell, 1024×1024, no upscaling).";
+                }
+                case "open_library":
+                    ui.post(this::showPictureLibrary);
+                    return "Opened the picture library";
+                case "web_search":
+                    if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
+                    try { return WebTools.search(v); } catch (Exception ex) { return "Search failed: " + errText(ex); }
+                case "read_page":
+                    if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
+                    try { return WebTools.readPage(v); } catch (Exception ex) { return "Read failed: " + errText(ex); }
+                case "open_app": return openNamedApp(v);
+                case "draft_email": {
+                    Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + (a.get("to") == null ? "" : a.get("to"))));
+                    if (a.get("subject") != null) i.putExtra(Intent.EXTRA_SUBJECT, a.get("subject"));
+                    if (v != null) i.putExtra(Intent.EXTRA_TEXT, v);
+                    keepUnlockedOnce = true;
+                    try { startActivity(Intent.createChooser(i, "Email")); return "Opened an email draft. Kate still taps Send."; }
+                    catch (Exception ex) { keepUnlockedOnce = false; return "No email app"; }
+                }
+                case "draft_sms": {
+                    String num = a.get("to") == null ? "" : a.get("to");
+                    Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + num));
+                    if (v != null) i.putExtra("sms_body", v);
+                    keepUnlockedOnce = true;
+                    try { startActivity(i); return "Opened a text draft. Kate still taps Send."; }
+                    catch (Exception ex) { keepUnlockedOnce = false; return "No messages app, or this tablet has no number"; }
+                }
+                case "dial": {
+                    Intent i = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + (v == null ? "" : v)));
+                    keepUnlockedOnce = true;
+                    try { startActivity(i); return "Opened the dialer. Kate still places the call."; }
+                    catch (Exception ex) { keepUnlockedOnce = false; return "No phone app, or this tablet has no cellular"; }
+                }
+                case "share_to":
+                    shareText(v == null ? "" : v);
+                    return "Opened the share sheet";
+                case "install_apk":
+                    Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                    pick.setType("application/vnd.android.package-archive");
+                    startForResult(Intent.createChooser(pick, "Choose an APK to install"), REQ_INSTALL);
+                    return "Pick the APK. The system Install screen will still appear; Kate has to tap Install.";
+                case "read_screen": return MuiAccessibilityService.readScreen();
+                case "tap_text": return MuiAccessibilityService.tapText(v);
+                case "type_text":
+                    if (MuiAccessibilityService.focusedIsSecret() && !muiSecretsOn())
+                        return "Kate turned off “Let MUI manage keys & passwords,” so I won't type into a password, PIN, or card field.";
+                    return MuiAccessibilityService.typeText(v);
+                default: return "Unknown action: " + a.name;
+            }
+        } catch (Exception ex) { return "Failed: " + errText(ex); }
+    }
+
+    private boolean on(AiControl.Action a) { return !AiControl.isOff(a.args) && (AiControl.isOn(a.args) || a.get("value") == null); }
+
+    private PictureCard.Host pictureHost() {
+        return new PictureCard.Host() {
+            @Override public void sharePicture(Uri uri, File original) {
+                ArrayList<Uri> uris = new ArrayList<>();
+                uris.add(uri);
+                shareUris(uris, "image/*");
+            }
+            @Override public void onPictureDeleted(File original) {}
+            @Override public float density() { return getResources().getDisplayMetrics().density; }
+            @Override public void keepUnlocked() { keepUnlockedOnce = true; }
+        };
+    }
+
+    private void deleteImageMessage(ChatStore.Message m) {
+        if (chat == null || m == null) return;
+        if (m.media != null) {
+            File f = store.mediaFile(m.media);
+            if (f != null && f.exists()) f.delete();
+        }
+        chat.messages.remove(m);
+        store.save(chat);
+        renderAll();
+    }
+
+    private void onFluxPicture() {
+        if (busy) return;
+        String prompt = input.getText().toString().trim();
+        if (prompt.isEmpty()) { toast("Type a picture prompt first"); input.requestFocus(); return; }
+        confirmFluxPicture(prompt, () -> startFluxPicture(prompt));
+    }
+
+    private void confirmFluxPicture(final String prompt, final Runnable go) {
+        if (ClipMaker.adult(prompt)) { addSystem(ClipMaker.ADULT_REFUSAL, null); return; }
+        if (!FluxPictures.hasCreds(this)) { addSystem(FluxPictures.MISSING_CREDS, null); return; }
+        if (NetPolicy.privateMode()) { addSystem("Private mode is on, so picture creation is paused.", null); return; }
+        showThemed(themedDialog("Draw this picture?")
+                .setView(dialogText("Prompt: " + prompt + "\n\nFLUX.1 schnell, native 1024×1024, no upscaling. Saved to Pictures/GreatSourceAI. Uses Cloudflare Workers AI (free tier; Sev notes it resets daily at 00:00 UTC)."))
+                .setPositiveButton("Draw picture", (d, w) -> go.run())
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void startFluxPicture(final String prompt) {
+        if (busy) return;
+        if (chat == null) return;
+        input.setText("");
+        final ChatStore.Chat owner = chat;
+        ChatStore.Message um = new ChatStore.Message("user", "[image] " + prompt);
+        owner.messages.add(um);
+        addMessageView(um, true);
+        final TextView pending = addStatus("Drawing a 1024×1024 picture with FLUX schnell…");
+        setBusy(true);
+        new Thread(() -> {
+            String err = null;
+            File out = null;
+            Uri saved = null;
+            String mediaName = null;
+            try {
+                FluxPictures.Result r = FluxPictures.generate(this, prompt, true);
+                mediaName = store.newMediaName("." + r.ext);
+                out = store.mediaFile(mediaName);
+                ChatStore.write(out, r.data);
+                saved = FluxPictures.saveOriginal(this, r.data, out.getName(), r.mime);
+            } catch (Exception ex) { err = errText(ex); }
+            final String fe = err;
+            final File fout = out;
+            final Uri fu = saved;
+            final String fname = mediaName;
+            ui.post(() -> {
+                setBusy(false);
+                messageList.removeView(pending);
+                if (fname != null && fout != null) {
+                    ChatStore.Message im = new ChatStore.Message("image", prompt);
+                    im.media = fname;
+                    owner.messages.add(im);
+                    owner.updated = System.currentTimeMillis();
+                    store.save(owner);
+                    if (chat == owner) addMessageView(im, true);
+                    scrollDown(true);
+                    PictureCard.popup(this, pictureHost(), fout, prompt, fu, () -> deleteImageMessage(im));
+                } else {
+                    store.save(owner);
+                    addSystem("Picture error: " + fe, null);
+                }
+            });
+        }, "flux").start();
+    }
+
+    // =====================================================================================
+    // v1.0.5 free animated clips (same as Sev): 3 FLUX pictures -> zoom/pan + crossfades on the tablet.
+    // Not true AI video. 8 s, 1024x1024, 30 fps, H.264, no audio. Saved to Movies/GreatSourceAI.
+    // =====================================================================================
+
+    private void onClipButton() {
+        String prompt = input.getText().toString().trim();
+        if (prompt.isEmpty()) { requestClip(new ClipMaker.Request(true, null)); return; }
+        input.setText("");
+        requestClip(new ClipMaker.Request(false, prompt));
+    }
+
+    /** The newest picture in this chat, else the newest in Pictures/GreatSourceAI. */
+    private byte[] lastPictureBytes() {
+        if (chat != null) for (int i = chat.messages.size() - 1; i >= 0; i--) {
+            ChatStore.Message m = chat.messages.get(i);
+            if ("image".equals(m.role) && m.media != null) {
+                File f = store.mediaFile(m.media);
+                if (f != null && f.exists()) try { return ChatStore.read(f); } catch (Exception ignored) {}
+            }
+        }
+        for (FluxPictures.Pic p : FluxPictures.list(this)) {
+            try { return FluxPictures.readOriginal(this, p.uri); } catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private void requestClip(final ClipMaker.Request r) {
+        if (busy) { toast("Still busy with the last request"); return; }
+        if (r.animateLast) {
+            final byte[] last = lastPictureBytes();
+            if (last == null) { addSystem("There's no picture to animate yet. Ask me to draw one first, or say \"make a video of\" something.", null); return; }
+            showThemed(themedDialog("Animate your last picture?")
+                    .setView(dialogText("Makes an 8-second animated clip from that picture here on the tablet: slow zoom and pan, 1024×1024, 30 fps, no sound. No FLUX calls and nothing is spent.\n\nThis is an animated clip made from a picture, not true AI video."))
+                    .setPositiveButton("Make clip", (d, w) -> startClip(null, Collections.singletonList(last), "your last picture"))
+                    .setNegativeButton("Cancel", null));
+            return;
+        }
+        final String prompt = r.prompt;
+        if (ClipMaker.adult(prompt)) { addSystem(ClipMaker.ADULT_REFUSAL, null); return; }
+        if (!FluxPictures.hasCreds(this)) { addSystem(FluxPictures.MISSING_CREDS, null); return; }
+        if (NetPolicy.privateMode()) { addSystem("Private mode is on, so picture creation is paused.", null); return; }
+        showThemed(themedDialog("Make an animated clip?")
+                .setView(dialogText("Prompt: " + prompt + "\n\nDraws " + ClipMaker.PICTURES + " FLUX.1 schnell pictures (1024×1024, Cloudflare Workers AI free tier), then animates them here on the tablet: slow zoom and pan with 1-second crossfades, 8 seconds, 30 fps, no sound. Saved to Movies/GreatSourceAI.\n\nThis is an animated clip made from pictures, not true AI video."))
+                .setPositiveButton("Make clip", (d, w) -> startClip(prompt, null, prompt))
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void startClip(final String prompt, final List<byte[]> given, final String alt) {
+        if (busy || chat == null) return;
+        final ChatStore.Chat owner = chat;
+        final TextView pending = addStatus(given == null ? "Drawing picture 1 of " + ClipMaker.PICTURES + " for your clip…" : "Animating your picture…");
+        setBusy(true);
+        new Thread(() -> {
+            String err = null;
+            File out = null;
+            Uri saved = null;
+            int used = 0;
+            List<String> picErrs = new ArrayList<>();
+            List<Bitmap> pics = new ArrayList<>();
+            try {
+                if (given != null) {
+                    for (byte[] b : given) { Bitmap bm = ClipMaker.square(b); if (bm != null) pics.add(bm); }
+                } else {
+                    for (int i = 0; i < ClipMaker.PICTURES; i++) {
+                        final int k = i + 1;
+                        ui.post(() -> pending.setText("Drawing picture " + k + " of " + ClipMaker.PICTURES + " for your clip…"));
+                        try {
+                            FluxPictures.Result fr = FluxPictures.generate(this, prompt, true);
+                            Bitmap bm = ClipMaker.square(fr.data);
+                            if (bm == null) throw new Exception("picture didn't decode");
+                            pics.add(bm);
+                            try { FluxPictures.saveOriginal(this, fr.data, fr.fileName, fr.mime); } catch (Exception ignored) {}
+                        } catch (Exception ex) { picErrs.add(errText(ex)); }
+                    }
+                }
+                if (pics.isEmpty()) throw new Exception(picErrs.isEmpty() ? "no picture to animate" : "I couldn't make the pictures for the clip: " + picErrs.get(0));
+                used = pics.size();
+                String name = ClipMaker.clipName();
+                out = store.mediaFile(name);
+                ClipMaker.render(pics, out, (done, total) -> {
+                    if (done % 15 == 0 || done == total) {
+                        final int pct = done * 100 / total;
+                        ui.post(() -> pending.setText("Animating on the tablet… " + pct + "%"));
+                    }
+                });
+                try { saved = ClipMaker.saveToMovies(this, out); } catch (Exception ex) { picErrs.add("Gallery save: " + errText(ex)); }
+            } catch (Exception ex) { err = errText(ex); if (out != null) out.delete(); out = null; }
+            catch (OutOfMemoryError oom) { err = "not enough memory to animate the clip"; out = null; }
+            finally { for (Bitmap b : pics) try { b.recycle(); } catch (Exception ignored) {} }
+            final String fe = err; final File fout = out; final Uri fu = saved; final int n = used;
+            final String note = picErrs.isEmpty() ? null : picErrs.get(0);
+            ui.post(() -> {
+                setBusy(false);
+                messageList.removeView(pending);
+                if (fout == null) { store.save(owner); addSystem("Clip error: " + fe, null); return; }
+                finishClip(owner, fout, fu, alt, n, note);
+            });
+        }, "clip").start();
+    }
+
+    /** Adds the clip to the chat and pops up the same glowing card. */
+    private void finishClip(ChatStore.Chat owner, File fout, Uri gallery, String alt, int pictures, String note) {
+        ChatStore.Message vm = new ChatStore.Message("video", alt);
+        vm.media = fout.getName();
+        try {
+            vm.extra.put("clip", true);
+            if (gallery != null) vm.extra.put("galleryUri", gallery.toString());
+        } catch (Exception ignored) {}
+        ChatStore.Message say = new ChatStore.Message("assistant",
+                "Here's your animated clip made from " + pictures + (pictures == 1 ? " picture" : " pictures")
+                + " (zoom, pan and crossfades on the tablet, not true AI video): 8 seconds, 1024×1024, 30 fps, no sound."
+                + (gallery != null ? " It's saved in Movies/GreatSourceAI." : "")
+                + (note != null && pictures < ClipMaker.PICTURES ? " Note: " + note : ""));
+        owner.messages.add(vm);
+        owner.messages.add(say);
+        owner.updated = System.currentTimeMillis();
+        store.save(owner);
+        if (chat == owner) { addMessageView(vm, true); addMessageView(say, true); }
+        scrollDown(true);
+        final Dialog d = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.argb(180, 4, 6, 8));
+        LinearLayout card = clipCard(fout, alt, gallery, vm, () -> d.dismiss());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        lp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        root.addView(card, lp);
+        Button close = PictureCard.pill(this, pictureHost(), "Close", false);
+        close.setOnClickListener(v -> d.dismiss());
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        clp.bottomMargin = dp(24);
+        root.addView(close, clp);
+        d.setContentView(root);
+        if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        d.show();
+    }
+
+    private View clipRow(final ChatStore.Message m) {
+        File f = store.mediaFile(m.media);
+        Uri g = null;
+        String gs = m.extra == null ? "" : m.extra.optString("galleryUri", "");
+        if (!gs.isEmpty()) try { g = Uri.parse(gs); } catch (Exception ignored) {}
+        LinearLayout box = clipCard(f, m.text == null || m.text.isEmpty() ? "clip" : m.text, g, m, null);
+        LinearLayout.LayoutParams lp = rowParams(false);
+        lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+        lp.gravity = Gravity.START;
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    /** The glowing picture card, playing the clip inline and looping, with Save / Full screen / Share / Delete. */
+    private LinearLayout clipCard(final File f, final String alt, final Uri gallery, final ChatStore.Message msg, final Runnable afterDelete) {
+        final PictureCard.Host h = pictureHost();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_plasma_card);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        TextView cap = new TextView(this);
+        cap.setTextColor(PictureCard.CREAM);
+        cap.setTextSize(14);
+        cap.setGravity(Gravity.CENTER);
+        cap.setPadding(0, dp(6), 0, dp(4));
+        if (f == null || !f.exists()) {
+            cap.setText("(clip file missing) “" + alt + "”");
+            box.addView(cap);
+            return box;
+        }
+        final VideoView vv = new VideoView(this);
+        vv.setVideoPath(f.getAbsolutePath());
+        vv.setOnPreparedListener(mp -> { mp.setLooping(true); try { mp.setVolume(0f, 0f); } catch (Exception ignored) {} vv.start(); });
+        vv.setOnErrorListener((mp, what, extra) -> { cap.setText("Couldn't play this clip (" + what + ")."); return true; });
+        vv.setContentDescription("Animated clip: " + alt + ". Made from pictures, not true AI video. Double tap for full screen.");
+        vv.setOnClickListener(v -> clipFullScreen(f, alt));
+        box.addView(vv, new LinearLayout.LayoutParams(dp(300), dp(300)));
+        cap.setText("“" + alt + "”  ·  animated clip made from pictures");
+        cap.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        box.addView(cap);
+        HorizontalScrollView sc = new HorizontalScrollView(this);
+        sc.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        Button save = PictureCard.gold(this, h, "Save");
+        save.setContentDescription("Save clip " + alt + " to Movies/GreatSourceAI");
+        save.setOnClickListener(v -> new Thread(() -> {
+            String r;
+            try { ClipMaker.saveToMovies(this, f); r = "Saved to Movies/GreatSourceAI"; } catch (Exception e) { r = "Couldn't save: " + errText(e); }
+            final String fr = r; ui.post(() -> toast(fr));
+        }).start());
+        row.addView(save);
+        Button full = PictureCard.pill(this, h, "Full screen", false);
+        full.setContentDescription("Open clip " + alt + " full screen");
+        full.setOnClickListener(v -> clipFullScreen(f, alt));
+        PictureCard.add(row, h, full);
+        Button share = PictureCard.pill(this, h, "Share", false);
+        share.setContentDescription("Share clip " + alt);
+        share.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT < 29) { toast("Sharing needs Android 10 or newer"); return; }
+            new Thread(() -> {
+                Uri u = null; String e = null;
+                try { u = ClipMaker.saveToMovies(this, f); } catch (Exception ex) { e = errText(ex); }
+                final Uri fu = u; final String fe = e;
+                ui.post(() -> {
+                    if (fu == null) { toast("Couldn't share: " + fe); return; }
+                    ArrayList<Uri> l = new ArrayList<>(); l.add(fu); shareUris(l, "video/mp4");
+                });
+            }).start();
+        });
+        PictureCard.add(row, h, share);
+        Button del = PictureCard.pill(this, h, "Delete", true);
+        del.setContentDescription("Delete clip " + alt);
+        del.setOnClickListener(v -> showThemed(themedDialog("Delete this clip?")
+                .setView(dialogText("“" + alt + "” will be removed from this chat and from Movies/GreatSourceAI. This can't be undone."))
+                .setPositiveButton("Delete", (d, w) -> {
+                    vv.stopPlayback();
+                    if (gallery != null) ClipMaker.delete(this, gallery);
+                    for (ClipMaker.Clip k : ClipMaker.list(this)) if (k.name.equals(f.getName())) ClipMaker.delete(this, k.uri);
+                    boolean ok = !f.exists() || f.delete();
+                    toast(ok ? "Deleted." : "Couldn't delete it.");
+                    if (msg != null && chat != null && chat.messages.remove(msg)) { store.save(chat); renderAll(); }
+                    if (afterDelete != null) afterDelete.run();
+                })
+                .setNegativeButton("Cancel", null)));
+        PictureCard.add(row, h, del);
+        sc.addView(row);
+        box.addView(sc);
+        return box;
+    }
+
+    private void clipFullScreen(File f, String alt) {
+        if (f == null || !f.exists()) { toast("Clip file missing"); return; }
+        final Dialog d = new Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        final VideoView vv = new VideoView(this);
+        vv.setVideoPath(f.getAbsolutePath());
+        vv.setOnPreparedListener(mp -> { mp.setLooping(true); try { mp.setVolume(0f, 0f); } catch (Exception ignored) {} vv.start(); });
+        vv.setContentDescription("Animated clip full screen: " + alt);
+        root.addView(vv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        Button close = PictureCard.pill(this, pictureHost(), "Close", false);
+        close.setOnClickListener(v -> { vv.stopPlayback(); d.dismiss(); });
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        clp.bottomMargin = dp(24);
+        root.addView(close, clp);
+        d.setContentView(root);
+        if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        d.show();
+    }
+
+    /** Library > Videos: recent clips in Movies/GreatSourceAI. */
+    private void showClipLibrary() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        List<ClipMaker.Clip> clips = ClipMaker.list(this);
+        final AlertDialog[] holder = new AlertDialog[1];
+        if (clips.isEmpty()) {
+            box.addView(dialogText("No clips in Movies/GreatSourceAI yet. Say \"make a video of …\" or \"animate my last picture\"."));
+        } else {
+            box.addView(dialogTextSmall("Recent animated clips in Movies/GreatSourceAI (made from pictures, not true AI video)."));
+            int shown = 0;
+            for (ClipMaker.Clip k : clips) {
+                if (shown++ >= 10) break;
+                File local = store.mediaFile(k.name);
+                File use = local != null && local.exists() ? local : new File(getCacheDir(), k.name);
+                if (!use.exists()) {
+                    try { ChatStore.write(use, FluxPictures.readOriginal(this, k.uri)); } catch (Exception e) { continue; }
+                }
+                LinearLayout card = clipCard(use, k.name, k.uri, null, () -> { if (holder[0] != null) holder[0].dismiss(); showClipLibrary(); });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(10);
+                box.addView(card, lp);
+            }
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        holder[0] = showThemed(themedDialog("Videos").setView(sv).setPositiveButton("Close", null)
+                .setNeutralButton("Pictures", (d, w) -> showPictureLibrary()));
+    }
+
+    /** TEST_HOOKS only: renders a clip from generated pictures (no network) and shows it like a real one. */
+    private void testClip(final int n) {
+        new Thread(() -> {
+            long t0 = SystemClock.uptimeMillis();
+            List<Bitmap> pics = new ArrayList<>();
+            int[] cols = {Color.rgb(200, 60, 60), Color.rgb(60, 160, 90), Color.rgb(60, 90, 200), Color.rgb(220, 180, 40)};
+            for (int i = 0; i < Math.max(1, n); i++) {
+                Bitmap b = Bitmap.createBitmap(ClipMaker.SIZE, ClipMaker.SIZE, Bitmap.Config.ARGB_8888);
+                Canvas cv = new Canvas(b);
+                cv.drawColor(cols[i % cols.length]);
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                p.setColor(Color.WHITE);
+                for (int g = 0; g < 8; g++) cv.drawCircle(128 + g * 110, 512, 40, p);
+                p.setTextSize(160); cv.drawText("#" + (i + 1), 380, 300, p);
+                pics.add(b);
+            }
+            try {
+                File out = store.mediaFile(ClipMaker.clipName());
+                ClipMaker.render(pics, out, null);
+                File ext = getExternalFilesDir(null);
+                if (ext != null) ChatStore.write(new File(ext, "test-clip.mp4"), ChatStore.read(out));
+                Uri g = null;
+                try { g = ClipMaker.saveToMovies(this, out); } catch (Exception e) { Log.i("GSAI-TEST", "clip gallery save failed " + e); }
+                Log.i("GSAI-TEST", "clip ok bytes=" + out.length() + " ms=" + (SystemClock.uptimeMillis() - t0) + " gallery=" + (g != null));
+                final Uri fg = g;
+                ui.post(() -> finishClip(chat, out, fg, "test clip", Math.max(1, n), null));
+            } catch (Throwable e) { Log.e("GSAI-TEST", "clip failed", e); }
+        }, "clip-test").start();
+    }
+
+    private void showPictureLibrary() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        java.util.List<FluxPictures.Pic> pics = FluxPictures.list(this);
+        if (pics.isEmpty()) {
+            box.addView(dialogText("No pictures in Pictures/GreatSourceAI yet. Draw one with FLUX schnell (plus button), or Save a picture from a chat card."));
+        } else {
+            box.addView(dialogTextSmall("Recent pictures in Pictures/GreatSourceAI (original 1024 size)."));
+            for (final FluxPictures.Pic pic : pics) {
+                File tmp = store.mediaFile(pic.name);
+                // Prefer the on-disk chat copy if present; otherwise we still need a file for the card.
+                File use = (tmp != null && tmp.exists()) ? tmp : new File(getCacheDir(), pic.name);
+                if (tmp == null || !tmp.exists()) {
+                    try {
+                        byte[] data = FluxPictures.readOriginal(this, pic.uri);
+                        ChatStore.write(use, data);
+                    } catch (Exception e) { continue; }
+                }
+                String alt = pic.name;
+                LinearLayout card = PictureCard.chatCard(this, pictureHost(), use, alt, pic.uri, this::showPictureLibrary);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.topMargin = dp(10);
+                box.addView(card, lp);
+            }
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showThemed(themedDialog("Picture library").setView(sv).setPositiveButton("Close", null)
+                .setNeutralButton("Videos", (d, w) -> showClipLibrary()));
+    }
+
+    private boolean muiSecretsOn() { return prefs.getBoolean("muiManageSecrets", true); }
+
+    private String resolveKeyPref(String name) {
+        if (name == null || name.trim().isEmpty()) return "apiKey";
+        String n = name.trim().toLowerCase(Locale.US).replace("_", "").replace(" ", "");
+        if (n.equals("api") || n.equals("apikey") || n.equals("openrouter") || n.equals("key")) return "apiKey";
+        if (n.equals("image") || n.equals("imageapikey") || n.equals("imagekey")) return "imageApiKey";
+        if (n.equals("video") || n.equals("videoapikey") || n.equals("videokey")) return "videoApiKey";
+        if (n.equals("eleven") || n.equals("elevenlabs") || n.equals("elevenkey")) return "elevenKey";
+        if (n.equals("gcloud") || n.equals("googlecloud") || n.equals("gcloudkey") || n.equals("ttskey")) return "gcloudKey";
+        if (n.equals("cf") || n.equals("cftoken") || n.equals("cfapitoken") || n.equals("cloudflare") || n.equals("cloudflaretoken")) return "cfApiToken";
+        if (n.equals("cfaccount") || n.equals("cfaccountid") || n.equals("cloudflareaccount")) return "cfAccountId";
+        for (String k : SECRET_PREFS) if (k.equalsIgnoreCase(name.trim())) return k;
+        return null;
+    }
+
+    private String resolveUrlPref(String name) {
+        if (name == null || name.trim().isEmpty()) return "baseUrl";
+        String n = name.trim().toLowerCase(Locale.US).replace(" ", "");
+        if (n.toLowerCase(Locale.US).contains("image")) return "imageBaseUrl";
+        if (n.toLowerCase(Locale.US).contains("video")) return "videoBaseUrl";
+        if (n.toLowerCase(Locale.US).contains("base") || n.equalsIgnoreCase("url")) return "baseUrl";
+        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) if (k.equalsIgnoreCase(name.trim())) return k;
+        return null;
+    }
+
+    private String listKeysForMui() {
+        StringBuilder sb = new StringBuilder("Key status (full values only via get_key; do not recite them in the visible reply):\n");
+        for (String k : SECRET_PREFS) {
+            String val = prefs.getString(k, "");
+            sb.append("- ").append(k).append(": ").append(val == null || val.isEmpty() ? "not set" : ("set " + AiControl.maskSecret(val))).append('\n');
+        }
+        for (String k : new String[]{"baseUrl", "imageBaseUrl", "videoBaseUrl"}) {
+            String def = "baseUrl".equals(k) ? DEFAULT_BASE_URL : "";
+            sb.append("- ").append(k).append("=").append(prefs.getString(k, def)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private String getKeyForMui(String name) {
+        String kn = resolveKeyPref(name);
+        if (kn == null) return "Unknown key name";
+        String val = prefs.getString(kn, "");
+        if (val == null || val.isEmpty()) return kn + " is not set";
+        return kn + "=" + val + "\n(Do not recite the full value in the visible reply.)";
+    }
+
+    private void shareAllOrSave(boolean share) {
+        if (chat == null) return;
+        java.util.List<File> files = new ArrayList<>();
+        for (ChatStore.Message m : chat.messages) {
+            if (("image".equals(m.role) || "video".equals(m.role)) && m.media != null) files.add(store.mediaFile(m.media));
+            if (m.attach != null) files.add(store.mediaFile(m.attach));
+        }
+        if (files.isEmpty()) { toast("No pictures or videos in this chat"); return; }
+        routeFiles(files, share);
+    }
+
+    private String openNamedApp(String name) {
+        if (name == null || name.trim().isEmpty()) return "No app name";
+        String q = name.trim().toLowerCase(Locale.US);
+        PackageManager pm = getPackageManager();
+        java.util.List<android.content.pm.ApplicationInfo> apps = pm.getInstalledApplications(0);
+        android.content.pm.ApplicationInfo best = null;
+        for (android.content.pm.ApplicationInfo ai : apps) {
+            String label = pm.getApplicationLabel(ai).toString().toLowerCase(Locale.US);
+            if (label.equals(q) || ai.packageName.equalsIgnoreCase(name) || label.contains(q)) { best = ai; if (label.equals(q) || ai.packageName.equalsIgnoreCase(name)) break; }
+        }
+        if (best == null) return "I couldn't find an app named " + name;
+        Intent i = pm.getLaunchIntentForPackage(best.packageName);
+        if (i == null) return "That app has no launch screen";
+        keepUnlockedOnce = true;
+        try { startActivity(i); return "Opened " + pm.getApplicationLabel(best); }
+        catch (Exception e) { keepUnlockedOnce = false; return "Couldn't open it"; }
+    }
+
+    private void installFromUri(Uri src) {
+        try {
+            File dir = ApkProvider.dir(this);
+            File out = new File(dir, "update.apk");
+            try (InputStream is = getContentResolver().openInputStream(src); FileOutputStream fo = new FileOutputStream(out)) {
+                if (is == null) throw new Exception("couldn't read the file");
+                byte[] buf = new byte[65536]; int n;
+                while ((n = is.read(buf)) > 0) fo.write(buf, 0, n);
+            }
+            Uri u = ApkProvider.uriFor("update.apk");
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(u, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            keepUnlockedOnce = true;
+            startActivity(i);
+            toast("The system Install screen should appear. You still have to tap Install.");
+        } catch (Exception e) { toast("Couldn't open the installer: " + errText(e)); }
+    }
+}

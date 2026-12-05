@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_chat" android:enabled="true" android:icon="@drawable/sc_new"
+        android:shortcutShortLabel="@string/sc_new_short" android:shortcutLongLabel="@string/sc_new_long">
+        <intent android:action="com.unfiltered.chat.action.NEW_CHAT"
+            android:targetPackage="com.unfiltered.chat" android:targetClass="com.unfiltered.chat.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@drawable/sc_talk"
+        android:shortcutShortLabel="@string/sc_talk_short" android:shortcutLongLabel="@string/sc_talk_long">
+        <intent android:action="com.unfiltered.chat.action.TALK"
+            android:targetPackage="com.unfiltered.chat" android:targetClass="com.unfiltered.chat.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="dialogue" android:enabled="true" android:icon="@drawable/sc_dialogue"
+        android:shortcutShortLabel="@string/sc_dialogue_short" android:shortcutLongLabel="@string/sc_dialogue_long">
+        <intent android:action="com.unfiltered.chat.action.DIALOGUE"
+            android:targetPackage="com.unfiltered.chat" android:targetClass="com.unfiltered.chat.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="image" android:enabled="true" android:icon="@drawable/sc_image"
+        android:shortcutShortLabel="@string/sc_image_short" android:shortcutLongLabel="@string/sc_image_long">
+        <intent android:action="com.unfiltered.chat.action.IMAGE"
+            android:targetPackage="com.unfiltered.chat" android:targetClass="com.unfiltered.chat.MainActivity"/>
+    </shortcut>
+</shortcuts>
