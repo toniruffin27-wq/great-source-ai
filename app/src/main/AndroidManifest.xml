@@ -82,6 +82,7 @@
                 <action android:name="com.unfiltered.chat.action.IMAGE" />
                 <action android:name="com.unfiltered.chat.action.MIC" />
                 <action android:name="com.unfiltered.chat.action.DIALOGUE" />
+                <action android:name="com.unfiltered.chat.action.SEND_TO_GSAI" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />

@@ -163,6 +163,39 @@ public class MainActivity extends Activity implements Reply.Host {
     public static final String ACTION_IMAGE = "com.unfiltered.chat.action.IMAGE";
     public static final String ACTION_MIC = "com.unfiltered.chat.action.MIC";
     public static final String ACTION_DIALOGUE = "com.unfiltered.chat.action.DIALOGUE";
+    /** v1.0.10: 3-app bridge. Sevz and SourceBots send text here (extras text, source_app); runs right away when Android confirms the caller's signing cert. */
+    public static final String ACTION_SEND_TO_GSAI = "com.unfiltered.chat.action.SEND_TO_GSAI";
+    private static final String[][] GSAI_TRUSTED = {
+            {"com.sourceai.sevz", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
+            {"com.sourcebots.app", "f449f737e0f64ec420e78c5b722640538e6855b3f8656b5958669f987cefcc18"}};
+    private String bridgeText;
+
+    /** The trusted app that sent this intent (seen by Android, cert checked), or null. */
+    private String bridgeCaller(Intent in) {
+        java.util.List<String> seen = new java.util.ArrayList<>();
+        String cp = getCallingPackage(); if (cp != null) seen.add(cp);
+        if (Build.VERSION.SDK_INT >= 34) { try { String lf = getLaunchedFromPackage(); if (lf != null) seen.add(lf); } catch (Throwable ignored) {} }
+        boolean refExtra = in.hasExtra(Intent.EXTRA_REFERRER) || in.hasExtra(Intent.EXTRA_REFERRER_NAME);
+        if (!refExtra) { Uri ref = getReferrer(); if (ref != null && "android-app".equals(ref.getScheme()) && ref.getHost() != null) seen.add(ref.getHost()); }
+        for (String[] t : GSAI_TRUSTED) {
+            if (!seen.contains(t[0])) continue;
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(t[0], android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                if (pi.signingInfo == null) continue;
+                android.content.pm.Signature[] sg = pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+                if (sg == null || sg.length == 0) continue;
+                boolean all = true;
+                if (pi.signingInfo.hasMultipleSigners()) { for (android.content.pm.Signature x : sg) if (!t[1].equals(certHex(x))) all = false; }
+                else all = t[1].equals(certHex(sg[sg.length - 1]));
+                if (all) return t[0];
+            } catch (Exception ignored) {}
+        }
+        return null;
+    }
+    private static String certHex(android.content.pm.Signature s) throws Exception {
+        byte[] d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray());
+        StringBuilder b = new StringBuilder(); for (byte x : d) b.append(String.format(java.util.Locale.US, "%02x", x)); return b.toString();
+    }
     static final String GOOGLE_TTS = "com.google.android.tts";
     static final float DEFAULT_TTS_RATE = 0.95f, DEFAULT_TTS_PITCH = 0.98f;
     static final String ELEVEN_MODEL = "eleven_flash_v2_5";
@@ -2899,7 +2932,12 @@ public class MainActivity extends Activity implements Reply.Host {
     private void handleIntent(Intent i) {
         if (i == null) return;
         String a = i.getAction();
-        if (Intent.ACTION_SEND.equals(a)) {
+        if (ACTION_SEND_TO_GSAI.equals(a)) {
+            String t = i.getStringExtra("text");
+            if (t == null || t.trim().isEmpty()) return;
+            if (bridgeCaller(i) != null) { bridgeText = t.trim(); pendingAction = ACTION_SEND_TO_GSAI; }
+            else { sharedText = t.trim(); pendingAction = "send"; }   // unverified caller: draft only
+        } else if (Intent.ACTION_SEND.equals(a)) {
             String type = i.getType() == null ? "" : i.getType();
             final String text = i.getStringExtra(Intent.EXTRA_TEXT);
             final Uri stream = i.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -2929,6 +2967,16 @@ public class MainActivity extends Activity implements Reply.Host {
         String a = pendingAction;
         pendingAction = null;
         if (a == null) return;
+        if (ACTION_SEND_TO_GSAI.equals(a)) {
+            String t = bridgeText; bridgeText = null;
+            if (t == null) return;
+            if (busy) { ChatStore.Chat c = store.create(); showChat(c); input.setText(t); input.setSelection(input.getText().length()); toast("Busy: the message from your app is in a new chat draft"); return; }
+            ChatStore.Chat c = (chat != null && chat.messages.isEmpty()) ? chat : store.create();
+            showChat(c);
+            input.setText(t);
+            onSend();
+            return;
+        }
         if ("send".equals(a)) {
             if (busy) { toast("Shared content is in a new chat draft"); }
             ChatStore.Chat c = (chat != null && chat.messages.isEmpty()) ? chat : store.create();
