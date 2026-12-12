@@ -392,7 +392,8 @@ public class MainActivity extends Activity implements Reply.Host {
         final long tUi = SystemClock.uptimeMillis();
         loadTabs();
         final long tTabs = SystemClock.uptimeMillis();
-        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); }
+        // v1.0.14: process-lifetime unlock. Activity recreation (DeX, Multi-Window, rotation) never re-asks for the code.
+        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); }
         else showLock();
         handleIntent(getIntent());
         handleTestIntent(getIntent());
@@ -442,12 +443,10 @@ public class MainActivity extends Activity implements Reply.Host {
     protected void onResume() {
         super.onResume();
         if (sky != null) sky.setAnimating(true);
-        if (wasStopped) {
-            wasStopped = false;
-            int timeout = prefs.getInt("lockTimeout", 0);
-            if (SystemClock.elapsedRealtime() - stoppedAt >= timeout * 1000L) locked = true;
-        }
-        if (locked) showLock();
+        // v1.0.14: Home, app switch, screen off and brief sleep never re-lock. The code is asked again only
+        // after the process is killed (swiped from recents / force-stopped) or Kate taps Lock.
+        wasStopped = false;
+        if (locked && PinSession.needsCode()) showLock();
         refreshUsagePill();
         if (!busy && !videoRunning) stopMuiService();
     }
@@ -1194,6 +1193,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void showLock() {
+        PinSession.lock();
         locked = true;
         setPagesLocked(true);
         lockView.setVisibility(View.VISIBLE);
@@ -1222,6 +1222,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void applyUnlock() {
+        PinSession.markUnlocked();
         locked = false;
         if (lockMsg != null) lockMsg.setText("");
         if (lockView != null) lockView.setVisibility(View.GONE);
