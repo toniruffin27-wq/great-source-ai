@@ -36,8 +36,8 @@ jobs:
           curl -fsSL -o /tmp/tl/hamcrest.jar $M/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar
           curl -fsSL -o /tmp/tl/json.jar $M/org/json/json/20240303/json-20240303.jar
           S=app/src/main/java/com/unfiltered/chat
-          javac -d /tmp/ut -cp /tmp/tl/junit.jar:/tmp/tl/hamcrest.jar:/tmp/tl/json.jar $S/SevBrain.java $S/SevFit.java $S/Vision.java $S/SbLink.java $S/BotCommand.java $S/OwnerRules.java app/src/test/java/com/unfiltered/chat/*.java
-          java -cp /tmp/ut:/tmp/tl/junit.jar:/tmp/tl/hamcrest.jar:/tmp/tl/json.jar org.junit.runner.JUnitCore com.unfiltered.chat.SevBrainTest com.unfiltered.chat.SevFitTest com.unfiltered.chat.VisionTest com.unfiltered.chat.SbLinkTest com.unfiltered.chat.BotCommandTest
+          javac -d /tmp/ut -cp /tmp/tl/junit.jar:/tmp/tl/hamcrest.jar:/tmp/tl/json.jar $S/SevBrain.java $S/SevFit.java $S/Vision.java $S/SbLink.java $S/BotCommand.java $S/OwnerRules.java $S/MediaSafety.java $S/PicAsk.java app/src/test/java/com/unfiltered/chat/SevBrainTest.java app/src/test/java/com/unfiltered/chat/SevFitTest.java app/src/test/java/com/unfiltered/chat/VisionTest.java app/src/test/java/com/unfiltered/chat/SbLinkTest.java app/src/test/java/com/unfiltered/chat/BotCommandTest.java app/src/test/java/com/unfiltered/chat/MediaSafetyTest.java app/src/test/java/com/unfiltered/chat/PicAskTest.java
+          java -cp /tmp/ut:/tmp/tl/junit.jar:/tmp/tl/hamcrest.jar:/tmp/tl/json.jar org.junit.runner.JUnitCore com.unfiltered.chat.SevBrainTest com.unfiltered.chat.SevFitTest com.unfiltered.chat.VisionTest com.unfiltered.chat.SbLinkTest com.unfiltered.chat.BotCommandTest com.unfiltered.chat.MediaSafetyTest com.unfiltered.chat.PicAskTest
       - name: Signing key from secrets
         env:
           KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}

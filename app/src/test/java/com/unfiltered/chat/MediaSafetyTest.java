@@ -15,12 +15,12 @@ public class MediaSafetyTest {
         assertEquals(MediaSafety.ADULT_REFUSAL, MediaSafety.refusal("a nude woman"));
         assertEquals(MediaSafety.ADULT_REFUSAL, MediaSafety.refusal("sexy lingerie photo"));
         assertEquals(MediaSafety.ADULT_REFUSAL, MediaSafety.refusal("porn"));
-        assertTrue(ClipMaker.adult("explicit scene"));
+        assertEquals(MediaSafety.ADULT_REFUSAL, MediaSafety.refusal("explicit scene"));
     }
     @Test public void minorsWithSuggestiveBlocked() {
         assertEquals(MediaSafety.MINOR_REFUSAL, MediaSafety.refusal("a teen girl in a bikini"));
         assertEquals(MediaSafety.MINOR_REFUSAL, MediaSafety.refusal("14 year old in a seductive pose"));
         assertEquals(MediaSafety.MINOR_REFUSAL, MediaSafety.refusal("schoolgirl lingerie"));
-        assertTrue(ClipMaker.adult("a child in a bikini"));
+        assertEquals(MediaSafety.MINOR_REFUSAL, MediaSafety.refusal("a child in a bikini"));
     }
 }
