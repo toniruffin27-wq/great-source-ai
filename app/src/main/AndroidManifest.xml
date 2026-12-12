@@ -41,7 +41,7 @@
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
     </queries>
-    <application android:largeHeap="true" android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
+    <application android:largeHeap="true" android:hardwareAccelerated="true" android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"

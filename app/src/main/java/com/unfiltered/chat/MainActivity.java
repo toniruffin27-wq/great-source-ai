@@ -547,11 +547,6 @@ public class MainActivity extends Activity implements Reply.Host {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10), dp(8), dp(8), dp(8));
         // v1.0.11: past-chats toggle, always in the top bar (opens/closes the left sidebar)
-        sidebarToggle = sidebarButton();
-        sidebarToggle.setOnClickListener(v -> { haptic(v); setSidebarOpen(!sidebarOpen()); });
-        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        stp.rightMargin = dp(6);
-        bar.addView(sidebarToggle, stp);
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
@@ -681,6 +676,12 @@ public class MainActivity extends Activity implements Reply.Host {
         composer.addView(mic, new LinearLayout.LayoutParams(dp(44), dp(44)));
         ImageButton voice = barButton(R.drawable.ic_talk, "Talk mode", v -> { if (talkActive) stopTalk(); else startTalk(); });
         composer.addView(voice, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        // v1.0.12: past-messages button at the BOTTOM of the screen (opens the full-screen list; X closes it)
+        sidebarToggle = sidebarButton();
+        sidebarToggle.setOnClickListener(v -> { haptic(v); setSidebarOpen(!sidebarOpen()); });
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        stp.rightMargin = dp(6);
+        row.addView(sidebarToggle, stp);
         row.addView(composer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         // hidden but kept: image/video/send used by existing code
         imageBtn = goldIconButton(R.drawable.ic_image, "Generate image");
@@ -700,6 +701,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
         split.addView(root, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         applySidebar();
+        split.setForeground(SourceSuiteUi.windowBorder(this));   // v1.0.12: detailed border around the app window (wallpaper not darkened)
         frame.addView(split, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout dlgLogo = logoView(30);
         dialogue = new DialogueScreen(this, Theme.get(true), dens, ui, dlgLogo, serifSC, prefs.getFloat("pauseSec", 2.5f), dialogueControls);
@@ -722,8 +724,8 @@ public class MainActivity extends Activity implements Reply.Host {
         top.setGravity(Gravity.CENTER_VERTICAL);
         // v1.0.11: collapse button inside the sidebar (chat goes full screen)
         sidebarClose = sidebarButton();
-        sidebarClose.setText("\u00AB");
-        sidebarClose.setContentDescription("Hide past chats (full-screen chat)");
+        sidebarClose.setText("\u2715");
+        sidebarClose.setContentDescription("Close past messages (back to full-screen chat)");
         sidebarClose.setOnClickListener(v -> { haptic(v); setSidebarOpen(false); });
         LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(dp(44), dp(44));
         scp.rightMargin = dp(8);
@@ -779,6 +781,9 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     /** Below 600 dp the open sidebar takes the whole window (so chat never gets squeezed into a thin column). */
+    /** v1.0.12: Save / Delete / Download / Sent pop-up card (SourceSuiteUi). */
+    void actionPopup(String msg) { SourceSuiteUi.actionPopup(frame, msg, th.night); }
+
     private boolean narrowWindow() { return getResources().getConfiguration().screenWidthDp < 600; }
 
     private int sidebarWidth() {
@@ -786,17 +791,17 @@ public class MainActivity extends Activity implements Reply.Host {
         return dp(Math.max(220, Math.min(300, (int) (w * 0.38f))));
     }
 
-    private boolean sidebarOpen() { return prefs.getBoolean("sidebarOpen", getResources().getConfiguration().screenWidthDp >= 720); }
+    private boolean sidebarOpen() { return prefs.getBoolean("sidebarOpen2", false); }   // v1.0.12: chat opens full screen
 
     private void setSidebarOpen(boolean open) {
-        prefs.edit().putBoolean("sidebarOpen", open).apply();
+        prefs.edit().putBoolean("sidebarOpen2", open).apply();
         applySidebar();
     }
 
     private void applySidebar() {
         if (sidebar == null || root == null) return;
         boolean open = sidebarOpen();
-        boolean full = open && narrowWindow();
+        boolean full = open;   // v1.0.12: past messages always open full screen; X returns to the full-screen chat
         sidebar.setVisibility(open ? View.VISIBLE : View.GONE);
         ViewGroup.LayoutParams lp = sidebar.getLayoutParams();
         if (lp instanceof LinearLayout.LayoutParams) {
@@ -807,8 +812,8 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         root.setVisibility(full ? View.GONE : View.VISIBLE);
         if (sidebarToggle != null) {
-            sidebarToggle.setText(open ? "\u00AB" : "\u2630");
-            sidebarToggle.setContentDescription(open ? "Hide past chats (full-screen chat)" : "Show past chats");
+            sidebarToggle.setText("\uD83D\uDD58");
+            sidebarToggle.setContentDescription("Past messages");
         }
         if (open) fillSidebar();
     }
@@ -1395,7 +1400,7 @@ public class MainActivity extends Activity implements Reply.Host {
         meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
         meta.addView(metaLink("Share", v -> shareText(Reply.plain(m.text))));
         meta.addView(metaLink("Send to SourceBots", v -> { haptic(v); sendToSourceBots(Reply.plain(m.text)); }));
-        meta.addView(metaLink("Send to Sevz", v -> { haptic(v); toast(sendToSev(Reply.plain(m.text))); }));
+        meta.addView(metaLink("Send to Sevz", v -> { haptic(v); actionPopup(sendToSev(Reply.plain(m.text))); }));
         meta.addView(metaLink("Speak", v -> speak(Reply.plain(m.text), null)));
         TextView more = metaLink("Show more", v -> {
             if (expanded.contains(m)) expanded.remove(m); else expanded.add(m);
@@ -2803,7 +2808,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (x != null) {
                     if (!openTabs.contains(x.id)) openTabs.add(x.id);
                     showChat(x);
-                    if (narrowWindow()) setSidebarOpen(false);   // v1.0.11: full-window list closes after picking a chat
+                    setSidebarOpen(false);   // v1.0.12: picking a past chat closes the full-screen list
                 }
             });
             row.setOnLongClickListener(v -> { tabMenu(c, v); return true; });
@@ -2880,7 +2885,7 @@ public class MainActivity extends Activity implements Reply.Host {
             closeTab(c);
         }
         fillSidebar();
-        toast("Chat deleted");
+        actionPopup("\uD83D\uDDD1 Chat deleted");
     }
 
     private void showHistory() {
@@ -3420,7 +3425,7 @@ public class MainActivity extends Activity implements Reply.Host {
         EditText e = new EditText(this);
         e.setText(value);
         styleField(e);
-        e.setSingleLine(!label.startsWith("System"));
+        e.setSingleLine(!label.startsWith("System") && !label.startsWith("Response style"));
         if (password) e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         parent.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return e;
@@ -3867,7 +3872,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 final Uri uri = publishMedia(new ByteArrayInputStream(bo.toByteArray()), "image/png");
                 runOnUiThread(() -> {
                     if (share && uri != null) { ArrayList<Uri> l = new ArrayList<>(); l.add(uri); shareUris(l, "image/png"); }
-                    else toast("Saved to " + mediaLabel(false));
+                    else actionPopup("\u2B07 Saved to " + mediaLabel(false));
                 });
             } catch (Exception e) { final String er = errText(e); runOnUiThread(() -> toast("Save error: " + er)); }
         }).start();
@@ -5116,7 +5121,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 accentBtn.setText("This chat's color: " + Accent.ALL[w].label);
             }));
         });
-        final EditText sys = field(box, "System prompt (optional)", prefs.getString("system", DEFAULT_SYSTEM), false);
+        final EditText sys = field(box, "Response style & custom instructions (how MUI answers: tone, length, speed)", prefs.getString("system", DEFAULT_SYSTEM), false);   // v1.0.12: clearer name for the system prompt
         sys.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         sys.setMinLines(3);
         sys.setMaxLines(8);
@@ -6225,6 +6230,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     store.save(owner);
                     if (chat == owner) addMessageView(im, true);
                     scrollDown(true);
+                    actionPopup("\uD83C\uDFA8 Picture saved to Pictures/GreatSourceAI");
                     PictureCard.popup(this, pictureHost(), fout, prompt, fu, () -> deleteImageMessage(im));
                 } else {
                     store.save(owner);
@@ -6289,6 +6295,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 setBusy(false);
                 messageList.removeView(pending);
                 if (fmd != null) {
+                    actionPopup("\uD83D\uDDBC Photos found");
                     ChatStore.Message am = new ChatStore.Message("assistant", fmd);
                     am.model = "Openverse photos (safe search)";
                     owner.messages.add(am);
