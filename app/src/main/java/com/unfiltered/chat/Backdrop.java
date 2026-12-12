@@ -44,6 +44,11 @@ public class Backdrop extends Drawable {
         c.drawRect(0, 0, w, h, p);
         p.setShader(new RadialGradient(w * 0.9f, h * 0.75f, r * 0.55f, t.hazeB, 0x00000000, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, p);
+        if (t.night) {   // v1.0.15 Part 9: soft light peach at the bottom of the gradient on every screen (night keeps its colours)
+            float top = h * (1f - LuxeTokens.GLOW_HEIGHT);
+            p.setShader(new LinearGradient(0, top, 0, h, LuxeTokens.PEACH_SOFT & 0x00FFFFFF, LuxeTokens.nightGlowColor(), Shader.TileMode.CLAMP));
+            c.drawRect(0, top, w, h, p);
+        }
         p.setShader(null);
         Random rnd = new Random(20261114L);
         int stars = (int) (w * (long) h / ((t.night ? 520 : 900) * density * density));   // v4.5: denser night sky

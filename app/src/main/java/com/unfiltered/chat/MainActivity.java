@@ -92,6 +92,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 
 /** Great Source AI: single-screen chat with tabs, streaming, talk mode, visuals, image/video generation. */
@@ -144,6 +145,7 @@ public class MainActivity extends Activity implements Reply.Host {
             "Speak in a warm, modern African-American voice with a slight Southern accent; natural, relaxed and friendly.";
     static final String LONGER = "Answer again with more detail and depth.";
     static final String SHORTER = "Answer again much more briefly.";
+    static final String REGENERATE_NOTE = "Answer the same question again with a fresh, different response.";   // v1.0.15
     static final String GOLD = "#D4AF37";
     static final String[] TEMPLATES = {"Summarize", "Explain simply", "Translate", "Brainstorm"};
     static final String[] TEMPLATE_PREFIX = {
@@ -393,7 +395,7 @@ public class MainActivity extends Activity implements Reply.Host {
         loadTabs();
         final long tTabs = SystemClock.uptimeMillis();
         // v1.0.14: process-lifetime unlock. Activity recreation (DeX, Multi-Window, rotation) never re-asks for the code.
-        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); }
+        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); ensureTrust(); }
         else showLock();
         handleIntent(getIntent());
         handleTestIntent(getIntent());
@@ -431,6 +433,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (sky != null) sky.setAnimating(false);
         if (busy || videoRunning) startMuiService();
         endDialogue(false); // the mic never runs in the background; the dialogue is already saved
+        if (transcriptScreen != null) transcriptScreen.stopMic();   // v1.0.15: live transcript mic never runs in the background
         saveDraft();
         if (keepUnlockedOnce) { keepUnlockedOnce = false; return; }
         wasStopped = true;
@@ -460,6 +463,8 @@ public class MainActivity extends Activity implements Reply.Host {
         if (listener != null) { listener.release(); listener = null; }
         if (player != null) { player.release(); player = null; }
         if (stream != null) stream.cancel();
+        if (transcriptScreen != null) transcriptScreen.stopMic();
+        if (artifactPanel != null) artifactPanel.release();
         if (netCb != null) try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) {}
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -468,6 +473,9 @@ public class MainActivity extends Activity implements Reply.Host {
     @Override
     public void onBackPressed() {
         if (dialogueActive) { endDialogue(true); return; }
+        if (transcriptScreen != null && transcriptScreen.showing()) { transcriptScreen.close(); return; }   // v1.0.15 overlays
+        if (botScreen != null && botScreen.showing()) { botScreen.setVisibility(View.GONE); return; }
+        if (artifactPanel != null && artifactPanel.showing()) { artifactPanel.hidePanel(); applyArtifactLayout(); return; }
         if (!locked && !pages.isEmpty()) { pages.get(pages.size() - 1).dismiss(); return; }   // v1.0.9: Back closes the top page
         super.onBackPressed();
     }
@@ -597,44 +605,75 @@ public class MainActivity extends Activity implements Reply.Host {
         messageList = new LinearLayout(this);
         messageList.setOrientation(LinearLayout.VERTICAL);
         messageList.setPadding(dp(12), dp(10), dp(12), dp(16));
-        scroll.addView(messageList);
+        // v1.0.15: center stream capped at the 720 dp readable width (ChatFlow.READABLE_WIDTH_DP), centered on the Tab S11
+        messageList = new CapLayout(this, 1f, dp(LuxeTokens.readableWidthDp(ChatFlow.READABLE_WIDTH_DP)));
+        messageList.setOrientation(LinearLayout.VERTICAL);
+        messageList.setPadding(dp(12), dp(10), dp(12), dp(16));
+        FrameLayout column = new FrameLayout(this);
+        column.addView(messageList, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+        scroll.addView(column);
         chatArea.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         messageList.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
             @Override public void onChildViewAdded(View parent, View child) { updateEmpty(); }
             @Override public void onChildViewRemoved(View parent, View child) { updateEmpty(); }
         });
         jumpBtn = new TextView(this);
-        jumpBtn.setText("\u2193");
-        jumpBtn.setTextSize(20);
+        jumpBtn.setText("\u2193  Jump to latest");   // v1.0.15: named gold pill (ChatFlow.Scroll)
+        jumpBtn.setTextSize(14);
         jumpBtn.setGravity(Gravity.CENTER);
-        jumpBtn.setTextColor(Color.WHITE);
-        jumpBtn.setBackground(circleAccent());
+        jumpBtn.setTextColor(Color.BLACK);
+        jumpBtn.setTypeface(Typeface.create(StyleTokens.FONT_MEDIUM, Typeface.BOLD));
+        jumpBtn.setPadding(dp(16), 0, dp(16), 0);
+        jumpBtn.setBackground(goldFill());
+        jumpBtn.setElevation(dp(4));
         jumpBtn.setContentDescription("Jump to latest");
         jumpBtn.setVisibility(View.GONE);
-        jumpBtn.setOnClickListener(v -> scrollDown(true));
-        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM | Gravity.END);
+        jumpBtn.setOnClickListener(v -> { scrollFlow.jumpToLatest(); scrollDown(true); });
+        FrameLayout.LayoutParams jp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         jp.setMargins(0, 0, dp(14), dp(14));
         chatArea.addView(jumpBtn, jp);
-        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> jumpBtn.setVisibility(nearBottom() ? View.GONE : View.VISIBLE));
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> { boolean nb = nearBottom(); scrollFlow.onUserScrolled(nb); jumpBtn.setVisibility(nb ? View.GONE : View.VISIBLE); });
         talkPanel = buildTalkPanel();
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         tp.setMargins(dp(10), 0, dp(10), dp(8));
         chatArea.addView(talkPanel, tp);
-        root.addView(chatArea, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        // v1.0.15: center stream + optional right-hand artifact panel (sandboxed WebView)
+        centerRow = new LinearLayout(this);
+        centerRow.setOrientation(LinearLayout.HORIZONTAL);
+        chatAreaView = chatArea;
+        centerRow.addView(chatArea, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        artifactPanel = new ArtifactPanel(this, th, this::applyArtifactLayout);
+        LinearLayout.LayoutParams apl = new LinearLayout.LayoutParams(dp(LuxeTokens.artifactWidthDp(getResources().getConfiguration().screenWidthDp)), ViewGroup.LayoutParams.MATCH_PARENT);
+        apl.setMargins(dp(6), dp(4), dp(10), dp(4));
+        centerRow.addView(artifactPanel, apl);
+        root.addView(centerRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         typingLine = new TextView(this);
-        typingLine.setText("MUI is thinking…");
-        typingLine.setTextColor(th.hint);
-        typingLine.setTextSize(12);
-        typingLine.setPadding(dp(20), dp(2), dp(16), dp(2));
+        typingLine.setText("Sending your message");
+        typingLine.setTextColor(th.fieldText);
+        typingLine.setTextSize(13);
+        typingLine.setTypeface(Typeface.create(StyleTokens.FONT_MEDIUM, Typeface.NORMAL));
+        typingLine.setPadding(dp(14), dp(6), dp(14), dp(6));
+        typingLine.setBackground(rounded(th.pillBg, th.fieldStroke, StyleTokens.R_PILL));
         typingLine.setVisibility(View.GONE);
-        typingLine.setContentDescription("MUI is thinking");
-        root.addView(typingLine);
+        typingLine.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        typingLine.setOnClickListener(v -> { stepsExpanded = !stepsExpanded; updateStatus(); });   // v1.0.15: one collapsible tool-step row
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.setMargins(dp(14), dp(2), dp(14), dp(2));
+        root.addView(typingLine, tlp);
 
         LinearLayout tools = new LinearLayout(this);
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setPadding(dp(10), dp(2), dp(10), 0);
+        modelChip = pill(shortModel(prefs.getString("model", DEFAULT_MODEL)), false);   // v1.0.15: model picker
+        modelChip.setContentDescription("Choose the chat model");
+        modelChip.setOnClickListener(this::showModelPicker);
+        tools.addView(modelChip, pillParams());
+        filesChip = pill("", true);   // v1.0.15: pending files (8 x 25 MB)
+        filesChip.setVisibility(View.GONE);
+        filesChip.setOnClickListener(v -> { pendingFileNames.clear(); pendingFileTexts.clear(); pendingFileBytes = 0; updateFilesChip(); toast("Files removed"); });
+        tools.addView(filesChip, pillParams());
         attachPreview = new LinearLayout(this);
         attachPreview.setGravity(Gravity.CENTER_VERTICAL);
         attachPreview.setVisibility(View.GONE);
@@ -709,12 +748,298 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dl.setMargins(dp(6), dp(2), dp(6), dp(2));
         root.addView(dialogue, 1, dl);
+        transcriptScreen = new TranscriptScreen(this, th, dens, transcriptHost);   // v1.0.15: live voice transcript screen
+        frame.addView(transcriptScreen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        botScreen = new BotManagerScreen(this, th, dens, botHost);   // v1.0.15: Bots (SourceBots) + single-confirm delete
+        frame.addView(botScreen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         lockView = buildLockView();
         frame.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         SourceStyle.install(frame);   // v1.0.13: Apple-style type on every view, now and as views are added
         TapFx.attach(getWindow());   // v1.0.8: pressed state + light haptic on every tap
     }
+
+
+    // =====================================================================================
+    // v1.0.15: Parts 1-9 wiring (two-pane rail, artifact panel, ChatFlow status/actions/citations, files,
+    // model picker, Memory switch, live voice transcript screen, Streamline + Bot deletion)
+    // =====================================================================================
+    static final int REQ_FILES = 50, REQ_PERM_TRANSCRIPT = 51;
+    private final ChatFlow.Stream uiFlow = new ChatFlow.Stream();
+    private final ChatFlow.Scroll scrollFlow = new ChatFlow.Scroll();
+    private final ChatGlue.Steps steps = new ChatGlue.Steps();
+    private boolean stepsExpanded = false;
+    private LinearLayout centerRow;
+    private View chatAreaView;
+    private ArtifactPanel artifactPanel;
+    private TranscriptScreen transcriptScreen;
+    private BotManagerScreen botScreen;
+    private TextView modelChip, filesChip;
+    private final List<String> pendingFileNames = new ArrayList<>(), pendingFileTexts = new ArrayList<>();
+    private long pendingFileBytes = 0;
+    private static TrustTokens sTrust;
+    private static String sTrustToken;
+
+    private boolean memoryOn() { return prefs.getBoolean("memoryOn", true); }
+
+    private void announce(String s) { if (s != null && root != null) root.announceForAccessibility(s); }
+
+    /** Honest status banner: the named current step; tap to expand every step of this reply. */
+    private void updateStatus() {
+        if (typingLine == null) return;
+        String line = stepsExpanded ? steps.expanded() : steps.collapsed();
+        if (line.isEmpty()) line = uiFlow.status().isEmpty() ? "Sending your message" : uiFlow.status();
+        typingLine.setText((stepsExpanded ? "\u25BE " : "\u25B8 ") + line);
+        typingLine.setContentDescription("Status: " + steps.current() + ". Tap to " + (stepsExpanded ? "collapse" : "show all steps"));
+    }
+
+    private ChatStore.Message lastUserMsg() {
+        if (chat == null) return null;
+        for (int i = chat.messages.size() - 1; i >= 0; i--) if ("user".equals(chat.messages.get(i).role)) return chat.messages.get(i);
+        return null;
+    }
+
+    private String pendingFilesLabel(ChatStore.Message um) {
+        if (um == null) return null;
+        JSONArray f = um.extra.optJSONArray("files");
+        if (f == null || f.length() == 0) return null;
+        return f.length() == 1 ? ChatFlow.statusLabel("read", 1, f.optString(0)) : "Reading " + f.length() + " files";
+    }
+
+    // ---------- artifact panel ----------
+    private void maybeOfferArtifact(ChatStore.Message m, boolean finished) {
+        if (!finished || artifactPanel == null) return;
+        ArtifactPolicy.Artifact a = ArtifactPolicy.extract(m.text);
+        if (a != null && !"code".equals(a.kind) && LuxeTokens.artifactBeside(getResources().getConfiguration().screenWidthDp)) showArtifact(a);
+    }
+
+    private void showArtifact(ArtifactPolicy.Artifact a) {
+        if (a == null || artifactPanel == null) { toast("Nothing to preview in this answer"); return; }
+        artifactPanel.show(a);
+        applyArtifactLayout();
+    }
+
+    /** Wide windows: panel beside the 720 dp stream. Narrow windows: the panel takes the chat area until closed. */
+    private void applyArtifactLayout() {
+        if (artifactPanel == null || chatAreaView == null) return;
+        boolean showing = artifactPanel.showing();
+        int w = getResources().getConfiguration().screenWidthDp;
+        boolean beside = LuxeTokens.artifactBeside(w);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) artifactPanel.getLayoutParams();
+        if (beside) { lp.width = dp(LuxeTokens.artifactWidthDp(w)); lp.weight = 0; }
+        else { lp.width = 0; lp.weight = 1; }
+        artifactPanel.setLayoutParams(lp);
+        chatAreaView.setVisibility(showing && !beside ? View.GONE : View.VISIBLE);
+    }
+
+    // ---------- citations ----------
+    private void renderCitations(LinearLayout row, final ChatStore.Message m) {
+        View old = row.findViewWithTag("cites");
+        if (old != null) row.removeView(old);
+        List<ChatGlue.Source> src = ChatGlue.sources(Reply.plain(m.text));
+        if (src.isEmpty()) src = ChatGlue.sources(m.text);
+        List<Integer> cited = ChatGlue.citations(m.text, src);
+        if (src.isEmpty()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setTag("cites");
+        box.setPadding(dp(4), dp(4), 0, 0);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = new LinearLayout(this);
+        for (final ChatGlue.Source sItem : src) {
+            if (!cited.isEmpty() && !cited.contains(sItem.n)) continue;
+            TextView chip = pill("[" + sItem.n + "] " + ChatGlue.hostOf(sItem.url), false);
+            chip.setContentDescription("Source " + sItem.n + ": " + sItem.title);
+            chip.setOnClickListener(v -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(sItem.url))); } catch (Exception e) { toast("Can't open that link"); } });
+            chips.addView(chip, pillParams());
+        }
+        hs.addView(chips);
+        box.addView(hs);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setVisibility(View.GONE);
+        for (ChatGlue.Source sItem : src) {
+            TextView t = metaText(sItem.n + ". " + sItem.title + " \u2014 " + sItem.url);
+            t.setPadding(dp(8), dp(2), dp(8), dp(2));
+            list.addView(t);
+        }
+        final TextView toggle = metaLink("\u25B8 Sources (" + src.size() + ")", null);
+        toggle.setOnClickListener(v -> { boolean show = list.getVisibility() != View.VISIBLE; list.setVisibility(show ? View.VISIBLE : View.GONE); ((TextView) v).setText((show ? "\u25BE" : "\u25B8") + " Sources (" + list.getChildCount() + ")"); });
+        box.addView(toggle);
+        box.addView(list);
+        View meta = row.findViewWithTag("meta");
+        int at = meta != null && meta.getParent() == row ? row.indexOfChild(meta) : row.getChildCount();
+        row.addView(box, at);
+    }
+
+    // ---------- answer actions ----------
+    private void editPromptFor(ChatStore.Message assistantMsg) {
+        if (busy) { toast("Wait for the reply or tap STOP"); return; }
+        int idx = chat.messages.indexOf(assistantMsg);
+        for (int i = idx - 1; i >= 0; i--) if ("user".equals(chat.messages.get(i).role)) { editLast(chat.messages.get(i)); return; }
+        toast("No question to edit");
+    }
+
+    private void feedback(final ChatStore.Message m, View anchor) {
+        PopupMenu pm = new PopupMenu(this, anchor);
+        pm.getMenu().add(0, 1, 0, "\uD83D\uDC4D Helpful");
+        pm.getMenu().add(0, 2, 1, "\uD83D\uDC4E Not helpful");
+        pm.setOnMenuItemClickListener(item -> {
+            try { m.extra.put("feedback", item.getItemId() == 1 ? "up" : "down"); } catch (Exception ignored) {}
+            store.save(chat);
+            actionPopup(item.getItemId() == 1 ? "Thanks \u2014 marked helpful" : "Noted \u2014 tap Regenerate for another answer");
+            return true;
+        });
+        pm.show();
+    }
+
+    // ---------- model picker ----------
+    private void showModelPicker(View anchor) {
+        final String[] slugs = pickSlugs(), labels = pickLabels();
+        PopupMenu pm = new PopupMenu(this, anchor);
+        String cur = prefs.getString("model", DEFAULT_MODEL);
+        for (int i = 0; i < slugs.length; i++) pm.getMenu().add(0, i, i, (slugs[i].equals(cur) ? "\u2713 " : "") + labels[i]);
+        pm.setOnMenuItemClickListener(item -> {
+            if (busy) { toast("Switch after the current reply finishes"); return true; }
+            String slug = slugs[item.getItemId()];
+            prefs.edit().putString("model", slug).apply();
+            if (modelChip != null) modelChip.setText(shortModel(slug));
+            actionPopup("Model: " + labels[item.getItemId()]);
+            return true;
+        });
+        pm.show();
+    }
+
+    // ---------- files: 8 non-empty x 25 MiB ----------
+    private void pickFiles() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startForResult(i, REQ_FILES);
+    }
+
+    private void onFilesPicked(Intent data) {
+        if (data == null) return;
+        final List<Uri> uris = new ArrayList<>();
+        if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+        else if (data.getData() != null) uris.add(data.getData());
+        if (uris.isEmpty()) return;
+        new Thread(() -> {
+            List<Long> sizes = new ArrayList<>(); List<String> names = new ArrayList<>(), mimes = new ArrayList<>();
+            for (Long b : pendingSizes()) sizes.add(b);
+            for (Uri u : uris) {
+                long size = -1; String name = "file";
+                try (android.database.Cursor c = getContentResolver().query(u, null, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        int ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                        if (ni >= 0) name = c.getString(ni);
+                        if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+                    }
+                } catch (Exception ignored) {}
+                sizes.add(size); names.add(name); mimes.add(getContentResolver().getType(u));
+            }
+            final String problem = ChatFlow.checkAttachments(sizes);
+            if (problem != null) { ui.post(() -> actionPopup(problem)); return; }
+            final List<String> texts = new ArrayList<>(); Uri firstImage = null; long total = 0;
+            for (int k = 0; k < uris.size(); k++) {
+                total += Math.max(0, sizes.get(sizes.size() - uris.size() + k));
+                if (ChatGlue.isImage(mimes.get(k)) && firstImage == null && pendingAttach == null) { firstImage = uris.get(k); texts.add(null); continue; }
+                if (!ChatGlue.isTextLike(names.get(k), mimes.get(k))) { texts.add(null); continue; }
+                try (InputStream in = getContentResolver().openInputStream(uris.get(k))) {
+                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384]; int n;
+                    while (in != null && (n = in.read(buf)) > 0 && bo.size() < ChatGlue.MAX_TEXT_CHARS_PER_FILE * 4) bo.write(buf, 0, n);
+                    texts.add(bo.toString("UTF-8"));
+                } catch (Exception e) { texts.add(null); }
+            }
+            final Uri img = firstImage; final long tot = total;
+            ui.post(() -> {
+                pendingFileNames.addAll(names); pendingFileTexts.addAll(texts); pendingFileBytes += tot;
+                if (img != null) importImage(img);
+                updateFilesChip();
+                announce(names.size() + (names.size() == 1 ? " file attached" : " files attached"));
+            });
+        }, "files-pick").start();
+    }
+
+    private List<Long> pendingSizes() {
+        List<Long> l = new ArrayList<>();
+        long each = pendingFileNames.isEmpty() ? 0 : Math.max(1, pendingFileBytes / pendingFileNames.size());
+        for (int k = 0; k < pendingFileNames.size(); k++) l.add(each);
+        return l;
+    }
+
+    private void updateFilesChip() {
+        if (filesChip == null) return;
+        boolean any = !pendingFileNames.isEmpty();
+        filesChip.setVisibility(any ? View.VISIBLE : View.GONE);
+        filesChip.setText(any ? "\uD83D\uDCCE " + ChatGlue.filesChip(pendingFileNames.size(), pendingFileBytes) + "  \u2715" : "");
+        filesChip.setContentDescription(any ? ChatGlue.filesChip(pendingFileNames.size(), pendingFileBytes) + " attached. Tap to remove" : "");
+    }
+
+    // ---------- live voice transcript (Part 5) ----------
+    private void openTranscript() {
+        if (locked) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            keepUnlockedOnce = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_PERM_TRANSCRIPT);
+            return;
+        }
+        if (talkActive) stopTalk();
+        if (dialogueActive) endDialogue(false);
+        transcriptScreen.open();
+    }
+
+    private final TranscriptScreen.Host transcriptHost = new TranscriptScreen.Host() {
+        @Override public void submitTurn(String text) {
+            String del = EcosystemClient.deleteRequestName(text);
+            if (del != null) { openBots(del); return; }   // "delete bot Robert" opens the single confirmation, never auto-deletes
+            if (busy) { reportNote("Still finishing the last answer."); return; }
+            submitUserMessage(text, SRC_TALK);
+        }
+        @Override public void bargeIn() {
+            stopSpeaking();
+            if (stream != null || agentSteps > 0) { agentCancelled = true; if (stream != null) stopStreaming(); }
+        }
+        @Override public void deleteConfirmationHeard() {
+            if (botScreen != null && botScreen.hasPending()) botScreen.confirmPending("voice");
+            else actionPopup("Nothing is waiting to be deleted");
+        }
+        @Override public void closed() { stopSpeaking(); }
+    };
+
+    // ---------- Streamline SSO + Bot deletion ----------
+    private void ensureTrust() {
+        if (sTrust != null) return;
+        byte[] key = new byte[32];
+        new java.security.SecureRandom().nextBytes(key);
+        String sid = java.util.UUID.randomUUID().toString();
+        sTrust = new TrustTokens(key, sid);
+        try {
+            java.util.Set<String> scopes = new java.util.HashSet<>(java.util.Arrays.asList("bots:read", "bots:invoke", "status:read", EcosystemClient.DELETE_SCOPE));
+            sTrustToken = sTrust.mint("greatsourceai", scopes, PinSession.isUnlocked() || BuildConfig.TEST_HOOKS);
+        } catch (Exception e) { sTrust = null; sTrustToken = null; }
+    }
+
+    private void openBots(String deleteName) {
+        if (locked) return;
+        ensureTrust();
+        botScreen.open();
+        if (deleteName != null) botScreen.askDeleteByName(deleteName);
+    }
+
+    private final BotManagerScreen.Host botHost = new BotManagerScreen.Host() {
+        @Override public String sourceBotsToken() { return prefs.getString("sourceBotsToken", ""); }
+        @Override public void saveSourceBotsToken(String token) { prefs.edit().putString("sourceBotsToken", token).apply(); actionPopup("Token saved on this tablet"); }
+        @Override public TrustTokens.Verdict deleteVerdict() {
+            if (locked || sTrust == null) return TrustTokens.Verdict.DENY;
+            return sTrust.check(sTrustToken, EcosystemClient.DELETE_SCOPE, PinSession.isUnlocked() || BuildConfig.TEST_HOOKS);
+        }
+        @Override public void popup(String msg) { actionPopup(msg); }
+        @Override public void closed() {}
+    };
 
     private LinearLayout buildSidebar() {
         LinearLayout side = new LinearLayout(this);
@@ -793,7 +1118,9 @@ public class MainActivity extends Activity implements Reply.Host {
         return dp(Math.max(220, Math.min(300, (int) (w * 0.38f))));
     }
 
-    private boolean sidebarOpen() { return prefs.getBoolean("sidebarOpen2", false); }   // v1.0.12: chat opens full screen
+    private boolean sidebarOpen() { return prefs.getBoolean("sidebarOpen2", dockRail()); }   // v1.0.15: rail open by default on wide windows
+    /** v1.0.15: wide windows (840 dp+, Tab S11 landscape / DeX) dock the collapsible conversation rail beside the chat. */
+    private boolean dockRail() { return LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) && prefs.getBoolean("railDocked", true); }
 
     private void setSidebarOpen(boolean open) {
         prefs.edit().putBoolean("sidebarOpen2", open).apply();
@@ -803,12 +1130,12 @@ public class MainActivity extends Activity implements Reply.Host {
     private void applySidebar() {
         if (sidebar == null || root == null) return;
         boolean open = sidebarOpen();
-        boolean full = open;   // v1.0.12: past messages always open full screen; X returns to the full-screen chat
+        boolean full = open && !dockRail();   // v1.0.15: Tab S11 two-pane (rail docked beside chat); narrow windows keep the full-screen list
         sidebar.setVisibility(open ? View.VISIBLE : View.GONE);
         ViewGroup.LayoutParams lp = sidebar.getLayoutParams();
         if (lp instanceof LinearLayout.LayoutParams) {
             LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) lp;
-            l.width = full ? 0 : sidebarWidth();
+            l.width = full ? 0 : (dockRail() ? dp(LuxeTokens.railWidthDp(getResources().getConfiguration().screenWidthDp)) : sidebarWidth());
             l.weight = full ? 1 : 0;
             sidebar.setLayoutParams(l);
         }
@@ -824,6 +1151,7 @@ public class MainActivity extends Activity implements Reply.Host {
     public void onConfigurationChanged(android.content.res.Configuration nc) {
         super.onConfigurationChanged(nc);
         applySidebar();
+        applyArtifactLayout();
     }
 
     /** v1.0.11: a bubble row that never gets wider than frac of the chat width (and maxDp), and never narrower than it needs. */
@@ -993,6 +1321,23 @@ public class MainActivity extends Activity implements Reply.Host {
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(8), dp(10), dp(8), 0);
         ev.addView(t);
+        // v1.0.15: clickable example prompts (tap sends it)
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.VERTICAL);
+        chips.setGravity(Gravity.CENTER_HORIZONTAL);
+        chips.setPadding(0, dp(18), 0, 0);
+        LinearLayout line = null;
+        for (int i = 0; i < ChatGlue.EXAMPLE_PROMPTS.size(); i++) {
+            if (i % 2 == 0) { line = new LinearLayout(this); line.setGravity(Gravity.CENTER); chips.addView(line); }
+            final String p = ChatGlue.EXAMPLE_PROMPTS.get(i);
+            TextView chip = LuxeUi.chip(this, th, p);
+            chip.setContentDescription("Example: " + p);
+            chip.setOnClickListener(v -> { if (!busy) submitUserMessage(p, SRC_TYPED); });
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cl.setMargins(dp(5), dp(5), dp(5), dp(5));
+            line.addView(chip, cl);
+        }
+        ev.addView(chips);
         return ev;
     }
 
@@ -1088,7 +1433,9 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void setBusy(boolean b) {
         busy = b;
-        if (typingLine != null) typingLine.setVisibility(b ? View.VISIBLE : View.GONE);
+        if (!b && uiFlow.state() == ChatFlow.Stream.State.STREAMING) { uiFlow.finish(); announce(ChatGlue.announcement(uiFlow.state())); }
+        if (b && uiFlow.state() != ChatFlow.Stream.State.STREAMING && stream == null) { steps.reset(); steps.add("Running your request"); }
+        if (typingLine != null) { typingLine.setVisibility(b ? View.VISIBLE : View.GONE); if (b) updateStatus(); }
         if (imageBtn != null) { imageBtn.setEnabled(!b); imageBtn.setAlpha(b ? 0.5f : 1f); }
         if (send != null) {
             boolean stop = stream != null || (b && agentSteps > 0);
@@ -1194,6 +1541,8 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showLock() {
         PinSession.lock();
+        sTrust = null; sTrustToken = null;   // v1.0.15: lock ends the Streamline session (all trust tokens die)
+        if (transcriptScreen != null) transcriptScreen.stopMic();
         locked = true;
         setPagesLocked(true);
         lockView.setVisibility(View.VISIBLE);
@@ -1223,6 +1572,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void applyUnlock() {
         PinSession.markUnlocked();
+        ensureTrust();
         locked = false;
         if (lockMsg != null) lockMsg.setText("");
         if (lockView != null) lockView.setVisibility(View.GONE);
@@ -1254,6 +1604,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void scrollDown(boolean force) {
+        if (force) scrollFlow.jumpToLatest();   // v1.0.15: ChatFlow.Scroll re-anchors at the bottom
         if (!force && !nearBottom()) { jumpBtn.setVisibility(View.VISIBLE); return; }
         scroll.post(() -> { scroll.fullScroll(View.FOCUS_DOWN); jumpBtn.setVisibility(View.GONE); });
     }
@@ -1401,6 +1752,15 @@ public class MainActivity extends Activity implements Reply.Host {
         if (m.model == null || m.model.isEmpty()) badge.setVisibility(View.GONE);
         meta.addView(badge);
         meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
+        // v1.0.15: ChatFlow answer actions (Copy / Edit / Retry / Feedback / Regenerate) + Preview
+        meta.addView(metaLink("Edit", v -> editPromptFor(m)));
+        meta.addView(metaLink("Retry", v -> { if (!busy) requestReply(m, null); }));
+        meta.addView(metaLink("Regenerate", v -> { if (!busy) requestReply(m, REGENERATE_NOTE); }));
+        meta.addView(metaLink("Feedback", v -> feedback(m, v)));
+        TextView prev = metaLink("Preview", v -> showArtifact(ArtifactPolicy.extract(m.text)));
+        prev.setTag("previewLink");
+        prev.setVisibility(ArtifactPolicy.extract(m.text) != null ? View.VISIBLE : View.GONE);
+        meta.addView(prev);
         meta.addView(metaLink("Share", v -> shareText(Reply.plain(m.text))));
         meta.addView(metaLink("Send to SourceBots", v -> { haptic(v); sendToSourceBots(Reply.plain(m.text)); }));
         meta.addView(metaLink("Send to Sevz", v -> { haptic(v); actionPopup(sendToSev(Reply.plain(m.text))); }));
@@ -1463,10 +1823,13 @@ public class MainActivity extends Activity implements Reply.Host {
             }
             if (ul != null) ul.setVisibility(uv ? View.VISIBLE : View.GONE);
         }
+        if (row instanceof LinearLayout && complete) renderCitations((LinearLayout) row, m);   // v1.0.15: citation chips + sources
         if (row instanceof LinearLayout && complete) {
             View meta = ((LinearLayout) row).findViewWithTag("meta");
             if (meta != null) {
                 meta.setVisibility(View.VISIBLE);
+                View pv = meta.findViewWithTag("previewLink");
+                if (pv != null) pv.setVisibility(ArtifactPolicy.extract(m.text) != null ? View.VISIBLE : View.GONE);
                 TextView badge = (TextView) ((LinearLayout) meta).getChildAt(0);
                 badge.setText(shortModel(m.model));
                 badge.setVisibility(m.model == null || m.model.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1685,7 +2048,7 @@ public class MainActivity extends Activity implements Reply.Host {
         final String text = raw == null ? "" : raw.trim();
         final boolean typed = source == SRC_TYPED;
         final String attach = typed ? pendingAttach : null;
-        if (text.isEmpty() && attach == null) return false;
+        if (text.isEmpty() && attach == null && !(typed && !pendingFileNames.isEmpty())) return false;
         final boolean live = dialogueActive && dialogueChat != null;
         if (live && chat != dialogueChat) showChat(dialogueChat);
         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "submit source=" + (typed ? "typed" : source == SRC_TALK ? "talk" : "live") + " live=" + live + " busy=" + busy + " chat=" + chat.id);
@@ -1746,6 +2109,10 @@ public class MainActivity extends Activity implements Reply.Host {
         handleMemoryCommand(text);
         ChatStore.Message um = new ChatStore.Message("user", text);
         um.attach = attach;
+        if (typed && !pendingFileNames.isEmpty()) {   // v1.0.15: up to 8 files x 25 MB ride with this message
+            try { um.extra.put("filesCtx", ChatGlue.filesContext(pendingFileNames, pendingFileTexts)); um.extra.put("files", new JSONArray(pendingFileNames)); } catch (Exception ignored) {}
+            pendingFileNames.clear(); pendingFileTexts.clear(); pendingFileBytes = 0; updateFilesChip();
+        }
         if (typed) { clearAttachment(false); input.setText(""); chat.draft = ""; }
         chat.messages.add(um);
         if (!chat.customTitle && lastUserIndex() == chat.messages.indexOf(um) && countRole("user") == 1) {
@@ -1800,7 +2167,7 @@ public class MainActivity extends Activity implements Reply.Host {
         StringBuilder full = new StringBuilder(PERSONA).append("\n\n");
         if (sys != null && !sys.trim().isEmpty()) full.append(sys.trim()).append("\n\n");
         full.append(nowLine()).append("\n\n");
-        String mem = Memory.promptBlock(this);
+        String mem = memoryOn() ? Memory.promptBlock(this) : "";   // v1.0.15: global Memory opt-in/opt-out
         if (!mem.isEmpty()) full.append(mem).append("\n\n");
         if (!trimmed.summary.isEmpty()) full.append(trimmed.summary).append("\n\n");
         if (!voiceTurn && !local) full.append(VISUALS_ADDENDUM).append("\n\n");
@@ -1819,6 +2186,7 @@ public class MainActivity extends Activity implements Reply.Host {
             ChatStore.Message m = chat.messages.get(i);
             if (!"user".equals(m.role) && !"assistant".equals(m.role)) continue;
             String text = m.text == null ? "" : m.text;
+            if ("user".equals(m.role) && m.extra.has("filesCtx")) text = text + "\n\n" + m.extra.optString("filesCtx");   // v1.0.15: attached files
             if (i == lastUser && extra != null) text = text + "\n\n" + extra;
             if ("user".equals(m.role) && m.attach != null && i != lastAttach) {
                 arr.put(new JSONObject().put("role", "user").put("content", (text.isEmpty() ? "" : text + "\n\n") + "[A picture was attached here earlier.]"));
@@ -1962,6 +2330,12 @@ public class MainActivity extends Activity implements Reply.Host {
         scrollDown(true);
         final Net.Stream s = new Net.Stream();
         stream = s;
+        String startLbl = pendingFilesLabel(target == null ? lastUserMsg() : null);
+        if (startLbl == null) startLbl = ChatGlue.startLabel(false, attName != null, "your picture", local || sev);
+        uiFlow.start(startLbl);
+        steps.reset();
+        steps.add(startLbl);
+        announce(ChatGlue.announcement(uiFlow.state()));
         setBusy(true);
         if (talkActive) setTalkState(sev ? "Asking Sev on this tablet…" : (local && !LocalLlm.loaded(model) ? "Loading the on-device model…" : "Thinking…"), false);
         if (local && !LocalLlm.loaded(model)) toast("Loading the on-device model (a few seconds the first time)…");
@@ -1973,10 +2347,11 @@ public class MainActivity extends Activity implements Reply.Host {
             String raw;
             synchronized (acc) { raw = acc.toString(); }
             String[] parts = splitReply(raw);
-            am.text = AiControl.strip(parts[0]);
+            am.text = ChatGlue.sanitizeMarkdown(AiControl.strip(parts[0]));   // v1.0.15: combined-output sanitizing
             setThink(am, parts[1]);
+            if (!am.text.isEmpty() && !"Writing".equals(steps.current())) { steps.add("Writing"); updateStatus(); }
             renderAssistant(am, false);
-            scrollDown(false);
+            if (scrollFlow.onNewContent()) scrollDown(false); else jumpBtn.setVisibility(View.VISIBLE);
             if (dialogueActive && owner == dialogueChat) dialogue.aiPartial(Reply.plain(am.text));
         };
         final Mock mock = BuildConfig.TEST_HOOKS ? testMock : null;
@@ -1984,6 +2359,7 @@ public class MainActivity extends Activity implements Reply.Host {
             String full = null; Exception err = null;
             Net.StreamListener sink = piece -> {
                 synchronized (acc) { acc.append(piece); }
+                uiFlow.append(piece);
                 if (!queued[0]) { queued[0] = true; ui.postDelayed(paint, 60); }
             };
             try {
@@ -2050,7 +2426,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 }
                 final boolean uv = unverified;
                 if (e == null && (!got.trim().isEmpty() || stopped)) {
-                    am.text = got.trim().isEmpty() ? "(stopped)" : got.trim();
+                    am.text = got.trim().isEmpty() ? "(stopped)" : ChatGlue.sanitizeMarkdown(got.trim());
                     try { if (uv) am.extra.put("unverified", true); else am.extra.remove("unverified"); } catch (Exception ignored) {}
                     setThink(am, parts[1]);
                     setFollowups(am, parts[2]);
@@ -2058,6 +2434,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     store.save(owner);
                     if (chat == owner) {
                         renderAssistant(am, true);
+                        maybeOfferArtifact(am, !stopped);
                         showFollowupChips(am);
                         maybeSuggestMemory(owner, end);
                         scrollDown(false);
@@ -2072,6 +2449,10 @@ public class MainActivity extends Activity implements Reply.Host {
                         else speakInDialogue(plain);
                     } else if (talkActive && !stopped && chat == owner) speak(OwnerRules.spoken(Reply.plain(am.text), uv), this::talkListenAgain);
                     else if (talkActive && stopped && listenOwner == OWNER_TALK) talkListenAgain();
+                    else if (transcriptScreen != null && transcriptScreen.showing() && !stopped && chat == owner) {   // v1.0.15: live transcript screen speaks, barge-in can cut it
+                        transcriptScreen.botSpeaking(true);
+                        speak(OwnerRules.spoken(Reply.plain(am.text), uv), () -> { if (transcriptScreen != null) transcriptScreen.botSpeaking(false); });
+                    }
                     else if (prefs.getBoolean("autoRead", false) && !stopped) speak(OwnerRules.spoken(Reply.plain(am.text), uv), null);
                     if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "final reply" + (uv ? " [" + OwnerRules.UNVERIFIED + "]" : "") + ": " + am.text.replace('\n', ' '));
                 } else {
@@ -2525,6 +2906,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void stopStreaming() {
+        if (uiFlow.state() == ChatFlow.Stream.State.STREAMING) { uiFlow.stop(); announce(ChatGlue.announcement(uiFlow.state())); }   // v1.0.15: one tap, no confirm
         Net.Stream s = stream;
         if (s != null) { s.cancel(); haptic(send); }
         LocalLlm.cancel();
@@ -2772,9 +3154,39 @@ public class MainActivity extends Activity implements Reply.Host {
             if (!have) all.add(0, chat);
         }
         int shown = 0;
-        for (final ChatStore.Chat c : all) {
+        // v1.0.15: Pinned, projects, then recency groups (RailModel); untitled chats get an auto-title
+        List<RailModel.Item> items = new ArrayList<>();
+        Map<String, ChatStore.Chat> byId = new HashMap<>();
+        for (ChatStore.Chat c : all) {
             if (!q.isEmpty() && !c.haystack().contains(q)) continue;
+            String first = "";
+            for (ChatStore.Message mm : c.messages) if ("user".equals(mm.role)) { first = mm.text; break; }
+            items.add(new RailModel.Item(c.id, c.title, first, c.updated, c.pinned));
+            byId.put(c.id, c);
+        }
+        List<ChatStore.Chat> ordered = new ArrayList<>();
+        Map<String, String> headerAt = new HashMap<>(), titleOf = new HashMap<>();
+        for (Map.Entry<String, List<RailModel.Item>> g : RailModel.group(items, System.currentTimeMillis()).entrySet()) {
+            boolean firstInGroup = true;
+            for (RailModel.Item it : g.getValue()) {
+                if (firstInGroup) { headerAt.put(it.id, g.getKey()); firstInGroup = false; }
+                titleOf.put(it.id, RailModel.displayTitle(it));
+                ordered.add(byId.get(it.id));
+            }
+        }
+        for (final ChatStore.Chat c : ordered) {
             shown++;
+            if (headerAt.containsKey(c.id)) {
+                TextView hdr = new TextView(this);
+                hdr.setText(headerAt.get(c.id).toUpperCase(Locale.US));
+                hdr.setTextSize(11);
+                hdr.setLetterSpacing(0.08f);
+                hdr.setTypeface(Typeface.create(StyleTokens.FONT_MEDIUM, Typeface.BOLD));
+                hdr.setTextColor(th.night ? c("#F3D27A") : c("#7A5A12"));
+                hdr.setPadding(dp(8), dp(shown == 1 ? 4 : 14), dp(8), dp(4));
+                hdr.setAccessibilityHeading(true);
+                sidebarList.addView(hdr);
+            }
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2788,7 +3200,7 @@ public class MainActivity extends Activity implements Reply.Host {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(8), 0, 0, 0);
             TextView name = new TextView(this);
-            name.setText((c.pinned ? "★ " : "") + (c.title == null || c.title.isEmpty() ? "New chat" : c.title));
+            name.setText((c.pinned ? "★ " : "") + (titleOf.containsKey(c.id) ? titleOf.get(c.id) : (c.title == null || c.title.isEmpty() ? "New chat" : c.title)));
             name.setTextColor(th.fieldText);
             name.setTypeface(Typeface.DEFAULT_BOLD);
             name.setTextSize(14);
@@ -2811,7 +3223,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (x != null) {
                     if (!openTabs.contains(x.id)) openTabs.add(x.id);
                     showChat(x);
-                    setSidebarOpen(false);   // v1.0.12: picking a past chat closes the full-screen list
+                    if (!dockRail()) setSidebarOpen(false);   // v1.0.12: picking a past chat closes the full-screen list (docked rail stays)
                 }
             });
             row.setOnLongClickListener(v -> { tabMenu(c, v); return true; });
@@ -2987,6 +3399,7 @@ public class MainActivity extends Activity implements Reply.Host {
         pm.getMenu().add(0, 1, 0, "Choose a photo");
         pm.getMenu().add(0, 2, 1, "Take a photo");
         pm.getMenu().add(0, 4, 1, "Paste image");
+        pm.getMenu().add(0, 5, 1, "Choose files (up to 8 × 25 MB)");   // v1.0.15
         if (pendingAttach != null) pm.getMenu().add(0, 3, 2, "Remove photo");
         pm.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
@@ -2997,6 +3410,8 @@ public class MainActivity extends Activity implements Reply.Host {
                 startForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQ_CAMERA);
             } else if (item.getItemId() == 4) {
                 pasteImage();
+            } else if (item.getItemId() == 5) {
+                pickFiles();
             } else clearAttachment(true);
             return true;
         });
@@ -4282,6 +4697,11 @@ public class MainActivity extends Activity implements Reply.Host {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         keepUnlockedOnce = false;
+        if (requestCode == REQ_PERM_TRANSCRIPT) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) openTranscript();
+            else toast("The live transcript needs microphone permission");
+            return;
+        }
         if (requestCode == REQ_PERM_AUDIO) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) startTalk();
             else toast("Talk mode needs microphone permission");
@@ -5622,7 +6042,8 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
-        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual"};
+        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
+                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -5640,6 +6061,11 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 12: showPictureLibrary(); break;
                 case 13: showBrainPage(); break;
                 case 14: showManual(); break;
+                case 15: openTranscript(); break;
+                case 16: openBots(null); break;
+                case 17: showModelPicker(modelChip != null ? modelChip : anchor); break;
+                case 18: prefs.edit().putBoolean("memoryOn", !memoryOn()).apply(); actionPopup(memoryOn() ? "Memory on" : "Memory off — nothing remembered is sent"); break;
+                case 19: prefs.edit().putBoolean("railDocked", !prefs.getBoolean("railDocked", true)).apply(); applySidebar(); break;
                 default: stopTalk(); showLock(); break;
             }
             return true;
@@ -5885,6 +6311,7 @@ public class MainActivity extends Activity implements Reply.Host {
         super.onActivityResult(requestCode, resultCode, data);
         keepUnlockedOnce = false;
         if (resultCode != RESULT_OK) return;
+        if (requestCode == REQ_FILES) { onFilesPicked(data); return; }
         switch (requestCode) {
             case REQ_VOICE: {
                 ArrayList<String> r = data == null ? null : data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
@@ -6185,6 +6612,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     return "Opened the picture library";
                 case "web_search":
                     if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
+                    ui.post(() -> { steps.add(ChatFlow.statusLabel("search", 0, null)); updateStatus(); });
                     try { return WebTools.search(v); } catch (Exception ex) { return "Search failed: " + errText(ex); }
                 case "send_to_sev": return sendToSev(v);
                 case "find_photos":
@@ -6200,6 +6628,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 }
                 case "read_page":
                     if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
+                    ui.post(() -> { steps.add(ChatFlow.statusLabel("read", 1, "page")); updateStatus(); });
                     try { return WebTools.readPage(v); } catch (Exception ex) { return "Read failed: " + errText(ex); }
                 case "open_app": return openNamedApp(v);
                 case "draft_email": {

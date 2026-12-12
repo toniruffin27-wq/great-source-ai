@@ -64,7 +64,7 @@ public final class ChatFlow {
     public static String statusLabel(String tool, int count, String target) {
         if (tool == null) return "Writing";
         switch (tool) {
-            case "search": return "Searching " + Math.max(1, count) + (count == 1 ? " source" : " sources");
+            case "search": { int n = Math.max(1, count); return "Searching " + n + (n == 1 ? " source" : " sources"); }
             case "read": return "Reading " + (target == null || target.isEmpty() ? "file" : target);
             case "picture": return "Making picture";
             default: return "Running " + tool;

@@ -23,6 +23,7 @@ import java.util.Random;
  * Draws one still frame when "Moving background" is off or Android "Remove animations" is on.
  */
 public class CelestialView extends View {
+    private LinearGradient peachGlow; private int glowH = -1;   // v1.0.15 night horizon glow
     private final boolean night;
     private final float dens;
     private boolean animating = true, attachedVisible = true, allowMotion;
@@ -99,6 +100,11 @@ public class CelestialView extends View {
         }
         fill.setShader(sky); fill.setAlpha(255);
         c.drawRect(0, 0, w, h, fill);
+        if (night) {   // v1.0.15 Part 9: soft light-peach horizon at the bottom (same as the lock screen)
+            if (peachGlow == null || glowH != h) { glowH = h; peachGlow = new LinearGradient(0, h * (1f - LuxeTokens.GLOW_HEIGHT), 0, h, LuxeTokens.PEACH_SOFT & 0x00FFFFFF, LuxeTokens.nightGlowColor(), Shader.TileMode.CLAMP); }
+            fill.setShader(peachGlow);
+            c.drawRect(0, h * (1f - LuxeTokens.GLOW_HEIGHT), w, h, fill);
+        }
         fill.setShader(null);
 
         float m = Math.min(w, h);
