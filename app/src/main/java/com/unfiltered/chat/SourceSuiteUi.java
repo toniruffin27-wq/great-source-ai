@@ -22,13 +22,13 @@ public final class SourceSuiteUi {
 
     /** Outer 2 dp gold line + inner 1 dp light-gold line, transparent inside (foreground only). */
     public static Drawable windowBorder(Context c) {
-        GradientDrawable outer = new GradientDrawable();
+        GradientDrawable outer = new GoldTrim();
         outer.setColor(Color.TRANSPARENT);
-        outer.setCornerRadius(dp(c, 14));
+        outer.setCornerRadius(dp(c, StyleTokens.R_CARD));   // v1.0.13: Apple-round frame, gold trim
         outer.setStroke(dp(c, 2), 0xFFD4AF37);
-        GradientDrawable inner = new GradientDrawable();
+        GradientDrawable inner = new GoldTrim();
         inner.setColor(Color.TRANSPARENT);
-        inner.setCornerRadius(dp(c, 11));
+        inner.setCornerRadius(dp(c, StyleTokens.R_CARD - 4));
         inner.setStroke(Math.max(1, dp(c, 1)), 0x99FFE9A8);
         LayerDrawable ld = new LayerDrawable(new Drawable[]{outer, inner});
         int in = dp(c, 4);
@@ -46,9 +46,9 @@ public final class SourceSuiteUi {
         t.setGravity(Gravity.CENTER);
         t.setTextColor(night ? 0xFFF3E2B3 : 0xFF3A2A08);
         t.setPadding(dp(c, 20), dp(c, 12), dp(c, 20), dp(c, 12));
-        GradientDrawable g = new GradientDrawable();
+        GradientDrawable g = new GoldTrim();
         g.setColor(night ? 0xEE14100A : 0xF2FFF8EC);
-        g.setCornerRadius(dp(c, 18));
+        g.setCornerRadius(dp(c, StyleTokens.R_CARD));
         g.setStroke(dp(c, 2), 0xFFD4AF37);
         t.setBackground(g);
         t.setElevation(dp(c, 8));

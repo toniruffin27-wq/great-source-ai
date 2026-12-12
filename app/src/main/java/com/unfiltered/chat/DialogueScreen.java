@@ -57,7 +57,7 @@ public class DialogueScreen extends LinearLayout {
         this.dens = dens; this.ui = ui;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F0050A18"), c("#F00B1230")});
+        GradientDrawable bg = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F0050A18"), c("#F00B1230")});
         bg.setStroke(dp(1), Color.argb(170, 212, 175, 55));
         setBackground(bg);
         setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -128,8 +128,8 @@ public class DialogueScreen extends LinearLayout {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextSize(stop ? 13 : 14);
         GradientDrawable g = stop
-                ? new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#E35D4F"), c("#C0392B"), c("#922B21")})
-                : new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F3D27A"), c("#D4AF37"), c("#B8902E")});
+                ? new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#E35D4F"), c("#C0392B"), c("#922B21")})
+                : new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F3D27A"), c("#D4AF37"), c("#B8902E")});
         g.setStroke(dp(stop ? 2 : 1), c("#D4AF37"));
         g.setShape(GradientDrawable.OVAL);
         b.setTextColor(stop ? Color.WHITE : Color.BLACK);

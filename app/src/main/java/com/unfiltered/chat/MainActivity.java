@@ -375,7 +375,8 @@ public class MainActivity extends Activity implements Reply.Host {
             try { sSerifSC = Typeface.createFromAsset(getAssets(), "fonts/CormorantSC-SemiBold.ttf"); }
             catch (Exception e) { sSerifSC = Typeface.SERIF; }
         }
-        script = sScript; serifSC = sSerifSC;
+        script = sScript; serifSC = SourceStyle.MEDIUM;   // v1.0.13: Apple-style headings (the gold script wordmark keeps its look)
+        SourceStyle.exempt(script);
         final long tFonts = SystemClock.uptimeMillis();
         Listener.restoreLeftover(this, prefs);
         listener = new Listener(this, ui, prefs, listenCb);
@@ -455,6 +456,7 @@ public class MainActivity extends Activity implements Reply.Host {
     protected void onDestroy() {
         stopMuiService();
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
+        if (neural != null) { neural.release(); neural = null; }
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
         if (listener != null) { listener.release(); listener = null; }
         if (player != null) { player.release(); player = null; }
@@ -711,6 +713,7 @@ public class MainActivity extends Activity implements Reply.Host {
         lockView = buildLockView();
         frame.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
+        SourceStyle.install(frame);   // v1.0.13: Apple-style type on every view, now and as views are added
         TapFx.attach(getWindow());   // v1.0.8: pressed state + light haptic on every tap
     }
 
@@ -854,14 +857,14 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private GradientDrawable circleColor(int color) {
-        GradientDrawable g = new GradientDrawable();
+        GradientDrawable g = new GoldTrim();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(color);
         return g;
     }
 
     private GradientDrawable circleAccent() {
-        GradientDrawable g = new GradientDrawable();
+        GradientDrawable g = new GoldTrim();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(currentAccent().color);
         return g;
@@ -933,7 +936,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private GradientDrawable circleGold() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F3D27A"), c(GOLD), c("#B8902E")});
+        GradientDrawable g = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, StyleTokens.GOLD_FILL);
         g.setShape(GradientDrawable.OVAL);
         g.setStroke(dp(1), c("#FFE9A8"));
         return g;
@@ -1001,7 +1004,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private ImageButton barButton(int icon, String desc, View.OnClickListener l) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
-        b.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 12));   // v1.0.8: gold outline
+        b.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, StyleTokens.R_BUTTON));   // v1.0.8: gold outline; v1.0.13: Apple-round gold trim
         b.setColorFilter(th.icon);
         b.setContentDescription(desc);
         b.setOnClickListener(l);
@@ -1012,9 +1015,8 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private GradientDrawable goldFill() {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{c("#F3D27A"), c(GOLD), c("#B8902E")});
-        g.setCornerRadius(dp(12));
+        GradientDrawable g = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, StyleTokens.GOLD_FILL);   // v1.0.13: metallic gold, Apple pill
+        g.setCornerRadius(dp(StyleTokens.R_BUTTON));
         g.setStroke(dp(1), th.night ? c("#FFE9A8") : c("#A8842A"));
         return g;
     }
@@ -1041,7 +1043,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private GradientDrawable rounded(int fill, int stroke, float radiusDp) {
-        GradientDrawable g = new GradientDrawable();
+        GradientDrawable g = new GoldTrim();   // v1.0.13: gold trim outline, 16 dp minimum roundness
         g.setColor(fill);
         g.setCornerRadius(dp(radiusDp));
         g.setStroke(dp(1), stroke);
@@ -1050,7 +1052,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private GradientDrawable bubbleBg(boolean assistant) {
         int ac = currentAccent().color;
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        GradientDrawable g = new GoldTrim(GradientDrawable.Orientation.TL_BR,
                 assistant ? new int[]{th.asstA, th.asstB} : new int[]{ac, ac});
         g.setCornerRadius(dp(20));   // v1.0.11 polish: softer bubble corners
         if (assistant) g.setStroke(Math.max(1, (int) (1f * dens)), th.asstStroke);
@@ -1120,9 +1122,9 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        GradientDrawable cardBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        GradientDrawable cardBg = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM,
                 th.night ? new int[]{c("#D90B1A40"), c("#E6010208")} : new int[]{c("#EBFFFDF8"), c("#E6F7EEDA")});
-        cardBg.setCornerRadius(dp(24));
+        cardBg.setCornerRadius(dp(StyleTokens.R_CARD));
         cardBg.setStroke(dp(1), th.fieldStroke);
         card.setBackground(cardBg);
         card.setElevation(dp(6));
@@ -1150,7 +1152,7 @@ public class MainActivity extends Activity implements Reply.Host {
         codeInput.setLetterSpacing(0.35f);
         codeInput.setSingleLine(true);
         codeInput.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance()); // setSingleLine resets masking
-        codeInput.setBackground(rounded(th.night ? c("#E60A0F24") : c("#F2FFFFFF"), th.fieldStroke, 16));
+        codeInput.setBackground(rounded(th.night ? c("#E60A0F24") : c("#F2FFFFFF"), th.fieldStroke, StyleTokens.R_INPUT));
         codeInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         codeInput.setOnEditorActionListener((v, a, e) -> { tryUnlock(); return true; });
         sub.setLabelFor(codeInput.getId());
@@ -1161,7 +1163,7 @@ public class MainActivity extends Activity implements Reply.Host {
         b.setTextSize(16);
         b.setLetterSpacing(0.12f);
         GradientDrawable bb = goldFill();
-        bb.setCornerRadius(dp(16));
+        bb.setCornerRadius(dp(StyleTokens.R_BUTTON));
         b.setBackground(bb);
         b.setOnClickListener(v -> tryUnlock());
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
@@ -3239,7 +3241,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private AlertDialog showThemed(AlertDialog.Builder b) {
         final AlertDialog d = b.create();
         d.setOnShowListener(x -> {
-            if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(rounded(th.dialogBg, c(GOLD), 14));
+            if (d.getWindow() != null) { d.getWindow().setBackgroundDrawable(rounded(th.dialogBg, c(GOLD), StyleTokens.R_CARD)); SourceStyle.install(d.getWindow().getDecorView()); }
             for (int w : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
                 Button btn = d.getButton(w);
                 if (btn != null) btn.setTextColor(th.dialogAccent);
@@ -3858,7 +3860,7 @@ public class MainActivity extends Activity implements Reply.Host {
             bar.addView(share, sp);
         }
         f.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-        d.setContentView(f);
+        d.setContentView(f);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
         if (d.getWindow() != null) d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
@@ -4361,6 +4363,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private boolean cloudVoice() { return "cloud".equals(prefs.getString("voiceEngine", "device")); }
 
     private void stopSpeaking() {
+        if (neural != null) neural.stop();   // v1.0.13: Source Voice
         if (tts != null) try { tts.stop(); } catch (Exception ignored) {}
         if (player != null) { try { player.stop(); } catch (Exception ignored) {} player.release(); player = null; }
         speakToken++;
@@ -4369,7 +4372,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private int speakToken = 0;
 
     private void toggleReadAloud() {
-        boolean speaking = (tts != null && tts.isSpeaking()) || (player != null && player.isPlaying());
+        boolean speaking = (tts != null && tts.isSpeaking()) || (player != null && player.isPlaying()) || (neural != null && neural.isSpeaking());
         if (speaking) { stopSpeaking(); return; }
         String last = null;
         for (int i = chat.messages.size() - 1; i >= 0; i--) {
@@ -4385,11 +4388,101 @@ public class MainActivity extends Activity implements Reply.Host {
         if (text == null || text.trim().isEmpty()) { if (onDone != null) onDone.run(); return; }
         if (talkActive) setTalkState("Speaking…", false);
         if (dialogueActive && dialogue != null) dialogue.setState(OrbView.SPEAKING, "Speaking", "Tap the orb to interrupt");
-        if (NetPolicy.privateMode()) { deviceSpeak(text, onDone); return; }   // v4.6: Private mode = on-device voices only
+        if (NetPolicy.privateMode()) { if (neuralWanted()) neuralSpeak(text, onDone); else deviceSpeak(text, onDone); return; }   // v4.6: Private mode = on-device voices only (Source Voice runs on this tablet)
         if (!prefs.getString("elevenKey", "").trim().isEmpty()) { elevenSpeak(text, onDone); return; }
         if (Features.VOICES && !prefs.getString("gcloudKey", "").trim().isEmpty() && !prefs.getString("gcloudVoice", "").trim().isEmpty()) { gcloudSpeak(text, onDone, prefs.getString("gcloudVoice", "")); return; }
+        if (neuralWanted()) { neuralSpeak(text, onDone); return; }   // v1.0.13: shared Source Voice (Kokoro-82M), falls back to the phone voice by itself
         if (cloudVoice()) { cloudSpeak(text, onDone, false); return; }
         deviceSpeak(text, onDone);
+    }
+
+    // ---------------- v1.0.13 Source Voice (shared with Sevz and SourceBots) ----------------
+    private NeuralVoice neural;
+    private boolean neuralWanted() { return prefs.getBoolean("neuralVoice", true); }
+    private String neuralVoiceId() { return prefs.getString("neuralVoiceId", SourceVoice.DEFAULT_VOICE); }
+
+    /** Real-person neural voice from Source Voice on 127.0.0.1:8096: gapless, fast first sentence; the phone voice takes over if it isn't running. */
+    private void neuralSpeak(final String text, final Runnable onDone) {
+        final String clean = VoiceText.clean(text);
+        if (clean.isEmpty()) { if (onDone != null) onDone.run(); return; }
+        if (neural == null) neural = new NeuralVoice();
+        final int token = speakToken;
+        neural.speak(clean, neuralVoiceId(), SourceVoice.speedFromRate(prefs.getFloat("ttsRate", DEFAULT_TTS_RATE)), new NeuralVoice.Callback() {
+            @Override public void finished() { if (token == speakToken && onDone != null) onDone.run(); }
+            @Override public void fallback(String remaining) { if (token == speakToken && !isFinishing()) deviceSpeak(remaining, onDone); }
+        });
+    }
+
+    /** Saves the bundled source_voice.py to Download/ and copies the one Termux line (same as Sevz). */
+    private void saveSourceVoice() {
+        new Thread(() -> {
+            String err = null;
+            try {
+                if (Build.VERSION.SDK_INT < 29) throw new Exception("needs Android 10 or newer");
+                byte[] data;
+                try (java.io.InputStream in = getAssets().open("source_voice.py")) { data = SourceVoice.read(in, 1 << 20); }
+                android.content.ContentResolver cr = getContentResolver();
+                Uri col = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                try (android.database.Cursor cu = cr.query(col, new String[]{android.provider.MediaStore.MediaColumns._ID}, android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{"source_voice.py"}, null)) {
+                    while (cu != null && cu.moveToNext()) { try { cr.delete(android.content.ContentUris.withAppendedId(col, cu.getLong(0)), null, null); } catch (Exception ignored) {} }
+                }
+                ContentValues v = new ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "source_voice.py");
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/x-python");
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                Uri u = cr.insert(col, v);
+                if (u == null) throw new Exception("Android didn't make the file");
+                try (java.io.OutputStream o = cr.openOutputStream(u)) { o.write(data); }
+            } catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            runOnUiThread(() -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Source Voice", SourceVoice.TERMUX_SETUP));
+                if (fe != null) { toast("Couldn't save source_voice.py to Downloads: " + fe); return; }
+                actionPopup("Saved Download/source_voice.py • Termux line copied");
+            });
+        }).start();
+    }
+
+    /** Settings > Voice: the Source Voice section (on/off, status, voice picker, preview, Termux setup). */
+    private void sourceVoiceSection(LinearLayout box) {
+        section(box, "Source Voice (real-person neural voice)");
+        box.addView(dialogTextSmall("Free Kokoro-82M neural voice running on this tablet in Termux (127.0.0.1:" + SourceVoice.port + "), shared with Sevz and SourceBots. "
+                + "Nothing leaves the tablet and there is no key or fee. If it isn't running, the phone voice below is used automatically."));
+        final CheckBox on = new CheckBox(this);
+        on.setText("Speak with Source Voice");
+        on.setTextColor(th.dialogText);
+        on.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
+        on.setChecked(neuralWanted());
+        on.setOnCheckedChangeListener((cb, v) -> { prefs.edit().putBoolean("neuralVoice", v).apply(); SourceVoice.forget(); });
+        box.addView(on);
+        final TextView status = dialogText("Source Voice: checking…");
+        status.setPadding(0, dp(4), 0, dp(4));
+        box.addView(status);
+        final TextView sel = dialogText("Voice: " + SourceVoice.label(neuralVoiceId()));
+        sel.setPadding(0, dp(2), 0, dp(4));
+        box.addView(sel);
+        new Thread(() -> {
+            SourceVoice.forget();
+            final boolean up = SourceVoice.available();
+            runOnUiThread(() -> status.setText(up ? "Source Voice: running (" + SourceVoice.engine() + ", " + SourceVoice.serverVoices().size() + " voices)"
+                    : "Source Voice: not running • tap “Set up Source Voice in Termux”"));
+        }).start();
+        smallButton(box, "Choose Source Voice…", v -> {
+            List<String> ids = new ArrayList<>(SourceVoice.serverVoices());
+            if (ids.isEmpty()) ids.addAll(java.util.Arrays.asList(SourceVoice.KOKORO_VOICES));
+            final List<String> order = SourceVoice.pickerOrder(ids);
+            String[] labels = new String[order.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = SourceVoice.label(order.get(i));
+            showThemed(themedDialog("Source Voice").setItems(labels, (d, w) -> {
+                prefs.edit().putString("neuralVoiceId", order.get(w)).apply();
+                sel.setText("Voice: " + labels[w]);
+                speak("Hello, I'm the Great Source. How can I help you today?", null);
+            }).setNegativeButton("Cancel", null));
+        });
+        smallButton(box, "▶ Preview Source Voice", v -> speak("Hello, I'm the Great Source. How can I help you today?", null));
+        smallButton(box, "Set up Source Voice in Termux", v -> saveSourceVoice());
+        box.addView(dialogTextSmall("Saves source_voice.py to Downloads and copies this Termux line:\n" + SourceVoice.TERMUX_SETUP));
     }
 
     /** ElevenLabs text-to-speech (only when the user has saved an ElevenLabs key). Falls back to the phone voice on any error. */
@@ -4485,8 +4578,10 @@ public class MainActivity extends Activity implements Reply.Host {
         return out;
     }
 
-    private void deviceSpeak(final String text, final Runnable onDone) {
+    private void deviceSpeak(final String rawText, final Runnable onDone) {
         if (tts == null || !ttsReady) { toast("Text-to-speech is not available on this device"); if (onDone != null) onDone.run(); return; }
+        final String text = VoiceText.clean(rawText);   // v1.0.13: smooth read (no markdown, emoji or URLs read aloud; line breaks become sentences)
+        if (text.isEmpty()) { if (onDone != null) onDone.run(); return; }
         applyVoice();
         final int token = speakToken;
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -4831,6 +4926,7 @@ public class MainActivity extends Activity implements Reply.Host {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
 
+        sourceVoiceSection(box);   // v1.0.13
         section(box, "Engine");
         final CheckBox cloud = new CheckBox(this);
         cloud.setText("Use cloud voice (OpenRouter) instead of the phone's voices");
@@ -6440,7 +6536,7 @@ public class MainActivity extends Activity implements Reply.Host {
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         clp.bottomMargin = dp(24);
         root.addView(close, clp);
-        d.setContentView(root);
+        d.setContentView(root);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
         if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
@@ -6551,7 +6647,7 @@ public class MainActivity extends Activity implements Reply.Host {
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         clp.bottomMargin = dp(24);
         root.addView(close, clp);
-        d.setContentView(root);
+        d.setContentView(root);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
         if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();

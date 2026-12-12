@@ -273,7 +273,7 @@ public final class Reply {
                 tv.setMaxWidth(dp(ctx, 220));
                 tv.setPadding(dp(ctx, 8), dp(ctx, 5), dp(ctx, 8), dp(ctx, 5));
                 if (r == 0) tv.setTypeface(Typeface.DEFAULT_BOLD);
-                GradientDrawable g = new GradientDrawable();
+                GradientDrawable g = new GoldTrim().exactCorners();
                 g.setColor(r == 0 ? (t.night ? 0x99000000 : 0xCCFFFDF8) : cellBg);
                 g.setStroke(1, t.asstStroke);
                 tv.setBackground(g);
@@ -349,8 +349,8 @@ public final class Reply {
         c.setTextColor(t.night ? 0xFF000000 : t.asstText);
         c.setTypeface(Typeface.DEFAULT_BOLD);
         c.setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6));
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(ctx, 14));
+        GradientDrawable g = new GoldTrim();
+        g.setCornerRadius(dp(ctx, StyleTokens.R_BUTTON));   // v1.0.13: Apple pill + gold trim
         g.setColor(t.night ? 0xFFD4AF37 : 0xFFFBF0D4);
         g.setStroke(dp(ctx, 1), t.night ? 0xFFFFE9A8 : 0xFF7A5A12);
         c.setBackground(g);
