@@ -123,6 +123,8 @@ public final class AiControl {
                 return new Action(name, a, false, "", "");
             case "web_search":
             case "read_page":
+            case "find_photos":
+            case "image_search":
                 return new Action(name, a, false, "", "");
             default:
                 return new Action(name, a, false, "", "");
@@ -131,7 +133,7 @@ public final class AiControl {
 
     static boolean needsOtherAppConfirm(String name, Map<String, String> a) {
         String t = (a.get("text") + " " + a.get("value") + " " + firstVal(a)).toLowerCase(Locale.US);
-        return name.equals("type_text") || t.matches(".*\\b(send|post|delete|purchase|buy|pay|share|install)\\b.*");
+        return name.equals("type_text") || t.matches(".*\\b(send|post|share|install)\\b.*");   // v1.0.11: buy/pay/purchase/delete taps run without a confirm (Kate's order)
     }
 
     static boolean looksPaid(String model) {
@@ -172,10 +174,10 @@ public final class AiControl {
             + "open_settings, open_memory, open_history, open_usage, open_about, open_privacy, open_voice, "
             + "lock_now, unlock_now, set_lock_timeout, set_lock_code, "
             + "list_keys, get_key, set_key, get_base_url, set_base_url, set_manage_secrets, "
-            + "generate_picture, draw_picture, open_library, web_search, read_page, "
+            + "generate_picture, draw_picture, open_library, web_search, read_page, find_photos (real photos from the internet, safe search on; value = what to find), send_to_sev (value = text for Sevz), "
             + "open_app, draft_email, draft_sms, dial, share_to, install_apk, read_screen, tap_text, type_text. "
             + "Do not invent actions. web_search covers the whole web (DuckDuckGo, then Brave/Bing/Mojeek, plus Wikipedia), not Wikipedia only. "
-            + "Keys, base URLs, lock code changes, and unlock require the “Let MUI manage keys & passwords” switch (default on) and a confirm tap. "
+            + "Keys, base URLs, lock code changes, and unlock require the “Let MUI manage keys & passwords” switch (default on); reading keys runs without a confirm tap, changing them still asks. "
             + "Never put a full API key, password, or lock code in the visible reply.";
     }
 

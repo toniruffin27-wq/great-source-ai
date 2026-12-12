@@ -302,7 +302,7 @@ public final class Reply {
             if (b != null) {
                 iv.setImageBitmap(b);
                 cap.setText((caption == null || caption.isEmpty() ? "" : caption + "  ·  ") + (host == null ? "" : host) + "  ·  tap to enlarge");
-                iv.setOnClickListener(v -> h.openImage(b, caption == null || caption.isEmpty() ? host : caption));
+                iv.setOnClickListener(v -> h.openImage(ImageCache.full(ctx, url, b), caption == null || caption.isEmpty() ? host : caption));   // v1.0.11: 4K view
             } else {
                 cap.setText("Image could not be loaded" + (host == null ? "" : " from " + host) + (err == null ? "" : " (" + err + ")"));
             }

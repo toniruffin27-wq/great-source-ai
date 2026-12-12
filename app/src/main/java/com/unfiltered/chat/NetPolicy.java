@@ -74,7 +74,8 @@ public final class NetPolicy {
         if (hasKey(p, "elevenKey")) l.add("api.elevenlabs.io (ElevenLabs key set)");
         if (hasKey(p, "gcloudKey")) l.add("texttospeech.googleapis.com (Google Cloud key set)");
         if (hasCf(p)) l.add("api.cloudflare.com (FLUX schnell pictures)");
-        if (p.getBoolean("allowWebImages", false)) l.add("any https image host + commons.wikimedia.org (web pictures turned on)");
+        l.add(FreePictures.HOST + " (free no-key pictures, safe filter on)");
+        if (p.getBoolean("allowWebImages", true)) l.add("any https image host + commons.wikimedia.org (web pictures turned on)");
         if (webTools()) l.add("https pages, DuckDuckGo / Brave / Bing / Mojeek search, and Wikipedia (web tools turned on)");
         return l;
     }
@@ -112,7 +113,8 @@ public final class NetPolicy {
             return "flux host only";
         }
         if (h.equals("api.cloudflare.com")) return (hasCf(p) && "flux".equals(purpose)) ? null : "no Cloudflare FLUX credentials";
-        if ("webimage".equals(purpose)) return p.getBoolean("allowWebImages", false) ? null : "web pictures are off";
+        if ("freepic".equals(purpose)) return h.equals(FreePictures.HOST) ? null : "free picture host only";   // v1.0.11
+        if ("webimage".equals(purpose)) return p.getBoolean("allowWebImages", true) ? null : "web pictures are off";   // v1.0.11: on by default, https only
         if ("web".equals(purpose)) {
             if (privateMode()) return "Private mode";
             if (!webTools()) return "web tools are off";

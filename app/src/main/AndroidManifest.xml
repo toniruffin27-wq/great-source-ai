@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <queries>
         <package android:name="com.sourcebots.app" />
+        <package android:name="com.sourceai.sevz" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -40,7 +41,7 @@
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
     </queries>
-    <application android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
+    <application android:largeHeap="true" android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"

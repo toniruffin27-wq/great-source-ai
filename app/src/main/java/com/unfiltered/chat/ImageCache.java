@@ -25,6 +25,18 @@ public final class ImageCache {
 
     public static Bitmap cached(String url) { return mem.get(url); }
 
+    /** v1.0.11: longest side for the full-screen viewer (true 4K). Chat bubbles keep 1600 px to save memory. */
+    public static final int FULL_4K = 3840;
+
+    /** The cached original decoded at up to 3840 px for full-screen viewing, or the fallback bitmap. */
+    public static Bitmap full(Context ctx, String url, Bitmap fallback) {
+        try {
+            File f = new File(new File(ctx.getCacheDir(), "img"), sha1(url));
+            if (f.exists()) { Bitmap b = decode(f.getAbsolutePath(), FULL_4K); if (b != null) return b; }
+        } catch (Throwable ignored) {}
+        return fallback;
+    }
+
     public static void load(Context ctx, String url, Callback cb) {
         Bitmap hit = mem.get(url);
         if (hit != null) { cb.done(hit, null); return; }
@@ -37,7 +49,7 @@ public final class ImageCache {
                 if (!f.exists() || f.length() == 0) {
                     File tmp = new File(dir, f.getName() + ".part");
                     Net.PURPOSE.set("webimage");
-                    try { Net.download(url, null, tmp, 8L * 1024 * 1024); } finally { Net.PURPOSE.remove(); }
+                    try { Net.download(url, null, tmp, 20L * 1024 * 1024); } finally { Net.PURPOSE.remove(); }
                     tmp.renameTo(f);
                 }
                 b = decode(f.getAbsolutePath(), 1600);

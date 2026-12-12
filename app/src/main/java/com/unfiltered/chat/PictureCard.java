@@ -272,11 +272,8 @@ public final class PictureCard {
     }
 
     static void confirmDelete(Activity a, String what, Runnable yes) {
-        new AlertDialog.Builder(a, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Delete this?")
-                .setMessage("“" + what + "” will be deleted from Pictures/GreatSourceAI and from this chat. This can't be undone.")
-                .setPositiveButton("Delete", (d, w) -> yes.run())
-                .setNegativeButton("Cancel", null)
-                .show();
+        // v1.0.11 (Kate's order): delete runs right away, no yes/no prompt (logged)
+        android.util.Log.i("GSAI-Action", "confirm skipped for delete picture");
+        yes.run();
     }
 }

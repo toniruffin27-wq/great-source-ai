@@ -88,7 +88,7 @@ final class ClipMaker {
             Pattern.CASE_INSENSITIVE);
     static final String ADULT_REFUSAL = "I can't make explicit or sexual pictures or clips. Try a different idea.";
 
-    static boolean adult(String prompt) { return prompt != null && ADULT.matcher(prompt).find(); }
+    static boolean adult(String prompt) { return prompt != null && (ADULT.matcher(prompt).find() || MediaSafety.refusal(prompt) != null); }   // v1.0.11: + minor checks
 
     // ---------- timing (same plan as Sev's) ----------
 

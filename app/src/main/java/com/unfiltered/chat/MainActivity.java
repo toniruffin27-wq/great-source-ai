@@ -534,7 +534,7 @@ public class MainActivity extends Activity implements Reply.Host {
         split.setBackgroundColor(Color.TRANSPARENT);
 
         sidebar = buildSidebar();
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(sidebarWidth(), ViewGroup.LayoutParams.MATCH_PARENT);
         split.addView(sidebar, sp);
 
         root = new LinearLayout(this);
@@ -546,6 +546,12 @@ public class MainActivity extends Activity implements Reply.Host {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10), dp(8), dp(8), dp(8));
+        // v1.0.11: past-chats toggle, always in the top bar (opens/closes the left sidebar)
+        sidebarToggle = sidebarButton();
+        sidebarToggle.setOnClickListener(v -> { haptic(v); setSidebarOpen(!sidebarOpen()); });
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        stp.rightMargin = dp(6);
+        bar.addView(sidebarToggle, stp);
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
@@ -693,6 +699,7 @@ public class MainActivity extends Activity implements Reply.Host {
         root.addView(row);
 
         split.addView(root, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        applySidebar();
         frame.addView(split, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout dlgLogo = logoView(30);
         dialogue = new DialogueScreen(this, Theme.get(true), dens, ui, dlgLogo, serifSC, prefs.getFloat("pauseSec", 2.5f), dialogueControls);
@@ -713,6 +720,14 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        // v1.0.11: collapse button inside the sidebar (chat goes full screen)
+        sidebarClose = sidebarButton();
+        sidebarClose.setText("\u00AB");
+        sidebarClose.setContentDescription("Hide past chats (full-screen chat)");
+        sidebarClose.setOnClickListener(v -> { haptic(v); setSidebarOpen(false); });
+        LinearLayout.LayoutParams scp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        scp.rightMargin = dp(8);
+        top.addView(sidebarClose, scp);
         sidebarSearch = new EditText(this);
         sidebarSearch.setHint("Search");
         sidebarSearch.setHintTextColor(th.hint);
@@ -743,6 +758,79 @@ public class MainActivity extends Activity implements Reply.Host {
         sv.addView(sidebarList);
         side.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         return side;
+    }
+
+    // ---------- v1.0.11: collapsible past-chats sidebar ----------
+    private TextView sidebarToggle, sidebarClose;
+
+    private TextView sidebarButton() {
+        TextView b = new TextView(this);
+        b.setText("\u2630");
+        b.setTextSize(20);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(th.fieldText);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setBackground(rounded(th.pillBg, th.sidebarStroke, 22));
+        b.setMinimumWidth(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setClickable(true);
+        b.setFocusable(true);
+        return b;
+    }
+
+    /** Below 600 dp the open sidebar takes the whole window (so chat never gets squeezed into a thin column). */
+    private boolean narrowWindow() { return getResources().getConfiguration().screenWidthDp < 600; }
+
+    private int sidebarWidth() {
+        int w = getResources().getConfiguration().screenWidthDp;
+        return dp(Math.max(220, Math.min(300, (int) (w * 0.38f))));
+    }
+
+    private boolean sidebarOpen() { return prefs.getBoolean("sidebarOpen", getResources().getConfiguration().screenWidthDp >= 720); }
+
+    private void setSidebarOpen(boolean open) {
+        prefs.edit().putBoolean("sidebarOpen", open).apply();
+        applySidebar();
+    }
+
+    private void applySidebar() {
+        if (sidebar == null || root == null) return;
+        boolean open = sidebarOpen();
+        boolean full = open && narrowWindow();
+        sidebar.setVisibility(open ? View.VISIBLE : View.GONE);
+        ViewGroup.LayoutParams lp = sidebar.getLayoutParams();
+        if (lp instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams l = (LinearLayout.LayoutParams) lp;
+            l.width = full ? 0 : sidebarWidth();
+            l.weight = full ? 1 : 0;
+            sidebar.setLayoutParams(l);
+        }
+        root.setVisibility(full ? View.GONE : View.VISIBLE);
+        if (sidebarToggle != null) {
+            sidebarToggle.setText(open ? "\u00AB" : "\u2630");
+            sidebarToggle.setContentDescription(open ? "Hide past chats (full-screen chat)" : "Show past chats");
+        }
+        if (open) fillSidebar();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration nc) {
+        super.onConfigurationChanged(nc);
+        applySidebar();
+    }
+
+    /** v1.0.11: a bubble row that never gets wider than frac of the chat width (and maxDp), and never narrower than it needs. */
+    static final class CapLayout extends LinearLayout {
+        final float frac; final int maxPx;
+        CapLayout(Context c, float frac, int maxPx) { super(c); this.frac = frac; this.maxPx = maxPx; setOrientation(VERTICAL); }
+        @Override protected void onMeasure(int ws, int hs) {
+            int mode = MeasureSpec.getMode(ws), size = MeasureSpec.getSize(ws);
+            if (mode != MeasureSpec.UNSPECIFIED && size > 0) {
+                int cap = Math.min(size, Math.min(maxPx, Math.max((int) (size * frac), Math.min(size, maxPx / 3))));
+                ws = MeasureSpec.makeMeasureSpec(cap, mode);
+            }
+            super.onMeasure(ws, hs);
+        }
     }
 
     private Accent.Swatch currentAccent() { return Accent.get(chat != null ? Accent.ofChat(chat) : Accent.DEFAULT); }
@@ -959,7 +1047,7 @@ public class MainActivity extends Activity implements Reply.Host {
         int ac = currentAccent().color;
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 assistant ? new int[]{th.asstA, th.asstB} : new int[]{ac, ac});
-        g.setCornerRadius(dp(18));
+        g.setCornerRadius(dp(20));   // v1.0.11 polish: softer bubble corners
         if (assistant) g.setStroke(Math.max(1, (int) (1f * dens)), th.asstStroke);
         else g.setStroke(0, ac);
         return g;
@@ -1197,7 +1285,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private View userRow(final ChatStore.Message m) {
-        LinearLayout b = new LinearLayout(this);
+        LinearLayout b = new CapLayout(this, 0.85f, dp(720));   // v1.0.11: wraps text across up to 85% of the chat width
         b.setOrientation(LinearLayout.VERTICAL);
         b.setBackground(bubbleBg(false));
         b.setPadding(dp(13), dp(9), dp(13), dp(9));
@@ -1208,7 +1296,7 @@ public class MainActivity extends Activity implements Reply.Host {
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             final File f = store.mediaFile(m.attach);
             Bitmap bm = ImageCache.decode(f.getAbsolutePath(), 600);
-            if (bm != null) { iv.setImageBitmap(bm); iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), 1600), "Attached photo")); }
+            if (bm != null) { iv.setImageBitmap(bm); iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), ImageCache.FULL_4K), "Attached photo")); }
             b.addView(iv, new LinearLayout.LayoutParams(dp(180), ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         if (m.text != null && !m.text.isEmpty()) {
@@ -1217,7 +1305,8 @@ public class MainActivity extends Activity implements Reply.Host {
             tv.setTextColor(Accent.textOn(currentAccent().color));
             tv.setTextSize(15 * textScale());
             tv.setTextIsSelectable(false);
-            b.addView(tv);
+            tv.setLineSpacing(dp(2), 1f);
+            b.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         b.setOnLongClickListener(v -> { userMenu(m, v); return true; });
         b.setLayoutParams(rowParams(true));
@@ -1262,8 +1351,8 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private View assistantRow(final ChatStore.Message m, boolean complete) {
-        LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.VERTICAL);
+        // v1.0.11: the reply is a full-width text box (up to 960 dp) instead of a wrap-content column that could shrink to a thin line
+        LinearLayout outer = new CapLayout(this, 1f, dp(960));
         LinearLayout b = new LinearLayout(this);
         b.setOrientation(LinearLayout.VERTICAL);
         b.setBackground(bubbleBg(true));
@@ -1291,7 +1380,7 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbp.bottomMargin = dp(4);
         outer.addView(thinkBody, tbp);
-        outer.addView(b);
+        outer.addView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         boxOf.put(m, b);
         // meta row: model badge · Copy · Share · Speak · Show more
         LinearLayout meta = new LinearLayout(this);
@@ -1306,6 +1395,7 @@ public class MainActivity extends Activity implements Reply.Host {
         meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
         meta.addView(metaLink("Share", v -> shareText(Reply.plain(m.text))));
         meta.addView(metaLink("Send to SourceBots", v -> { haptic(v); sendToSourceBots(Reply.plain(m.text)); }));
+        meta.addView(metaLink("Send to Sevz", v -> { haptic(v); toast(sendToSev(Reply.plain(m.text))); }));
         meta.addView(metaLink("Speak", v -> speak(Reply.plain(m.text), null)));
         TextView more = metaLink("Show more", v -> {
             if (expanded.contains(m)) expanded.remove(m); else expanded.add(m);
@@ -1317,7 +1407,10 @@ public class MainActivity extends Activity implements Reply.Host {
         meta.setTag("meta");
         meta.setVisibility(complete ? View.VISIBLE : View.GONE);
         outer.addView(meta);
-        outer.setLayoutParams(rowParams(false));
+        LinearLayout.LayoutParams olp = rowParams(false);
+        olp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+        olp.rightMargin = dp(8);
+        outer.setLayoutParams(olp);
         renderAssistant(m, complete);
         return outer;
     }
@@ -1592,11 +1685,33 @@ public class MainActivity extends Activity implements Reply.Host {
         if (busy && typed) return false;   // the SEND button is STOP while a reply streams
         // v1.0.9: "send that to my bot Robert" goes to SourceBots, never to the chat model
         final BotCommand.Parsed botCmd = attach == null ? BotCommand.parse(text) : null;
+        if (botCmd != null && botCmd.botName.matches("(?i)sev|sevz|sev z")) {   // v1.0.11: "send that to Sev" -> Sevz (SEND_TO_SEV)
+            if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
+            String lastReply = null, prevUser = null;
+            for (int k = chat.messages.size() - 1; k >= 0; k--) {
+                ChatStore.Message mm = chat.messages.get(k);
+                if (lastReply == null && "assistant".equals(mm.role)) lastReply = Reply.plain(mm.text);
+                if (prevUser == null && "user".equals(mm.role)) prevUser = mm.text;
+                if (lastReply != null && prevUser != null) break;
+            }
+            reportNote(sendToSev(BotCommand.content(botCmd, lastReply, prevUser)));
+            if (live) dialogueResume();
+            return true;
+        }
         if (botCmd != null) {
             if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
             sendToNamedBot(botCmd);
             if (live) dialogueResume();
             else if (source == SRC_TALK && talkActive) ui.postDelayed(this::talkListen, 400);
+            return true;
+        }
+        // v1.0.11: "draw a portrait of ..." -> picture (free); "show me photos of ..." -> safe photo search. No chat model call.
+        final PicAsk.Ask picAsk = attach == null && ClipMaker.parse(text) == null ? PicAsk.parse(text) : null;
+        if (picAsk != null && !busy) {
+            if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
+            if (picAsk.kind == PicAsk.DRAW) confirmFluxPicture(picAsk.subject, () -> startFluxPicture(picAsk.subject));
+            else startPhotoSearch(text, picAsk.subject);
+            if (live) dialogueResume();
             return true;
         }
         // v1.0.5: "make a video of X" / "animate my last picture" -> free animated clip made on the tablet (no chat model call)
@@ -2449,6 +2564,31 @@ public class MainActivity extends Activity implements Reply.Host {
         try { startActivity(i); } catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open SourceBots. Update it to 0.7.1 or newer."); }
     }
 
+    /** v1.0.11: 3-app bridge sender. Text goes straight to Sevz (com.sourceai.sevz.action.SEND_TO_SEV); Sevz checks this app's cert. */
+    String sendToSev(String text) {
+        if (text == null || text.trim().isEmpty()) return "Nothing to send to Sevz yet.";
+        Intent i = new Intent("com.sourceai.sevz.action.SEND_TO_SEV");
+        i.setPackage("com.sourceai.sevz");
+        String t = text.trim();
+        if (t.length() > 4000) t = t.substring(0, 4000);
+        i.putExtra("text", t);
+        i.putExtra("source", "great-source-ai");
+        i.putExtra("start", true);
+        keepUnlockedOnce = true;
+        try {
+            Bundle opts = null;
+            if (Build.VERSION.SDK_INT >= 34) opts = android.app.ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
+            startActivityForResult(i, 7322, opts);   // for a result, so Sevz can see the caller is Great Source AI
+            return "Sent to Sevz.";
+        } catch (android.content.ActivityNotFoundException e) {
+            keepUnlockedOnce = false;
+            return "Sevz isn't installed or is too old to take messages from Great Source AI.";
+        } catch (Exception e) {
+            keepUnlockedOnce = false;
+            return "Couldn't send to Sevz: " + e.getMessage();
+        }
+    }
+
     private boolean sourceBotsInstalled() {
         try { getPackageManager().getPackageInfo(SbLink.PACKAGE, 0); return true; } catch (Exception e) { return false; }
     }
@@ -2663,6 +2803,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (x != null) {
                     if (!openTabs.contains(x.id)) openTabs.add(x.id);
                     showChat(x);
+                    if (narrowWindow()) setSidebarOpen(false);   // v1.0.11: full-window list closes after picking a chat
                 }
             });
             row.setOnLongClickListener(v -> { tabMenu(c, v); return true; });
@@ -2730,18 +2871,16 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void confirmDelete(final ChatStore.Chat c) {
-        showThemed(themedDialog("Delete this chat?")
-                .setView(dialogText("\"" + c.title + "\" and its pictures will be permanently deleted from this phone."))
-                .setPositiveButton("Delete", (d, w) -> {
-                    if (c.id.equals(chat.id) && guardBusy()) return;
-                    store.delete(c);
-                    if (openTabs.contains(c.id)) {
-                        c.messages.clear();
-                        closeTab(c);
-                    }
-                    toast("Chat deleted");
-                })
-                .setNegativeButton("Cancel", null));
+        // v1.0.11 (Kate's order): delete runs right away, no yes/no prompt (logged)
+        if (c.id.equals(chat.id) && guardBusy()) return;
+        Log.i("GSAI-Action", "confirm skipped for delete chat");
+        store.delete(c);
+        if (openTabs.contains(c.id)) {
+            c.messages.clear();
+            closeTab(c);
+        }
+        fillSidebar();
+        toast("Chat deleted");
     }
 
     private void showHistory() {
@@ -3276,6 +3415,7 @@ public class MainActivity extends Activity implements Reply.Host {
         l.setText(label);
         l.setTextColor(th.dialogAccent);
         l.setPadding(0, dp(10), 0, 0);
+        l.setTag("fieldLabel");
         parent.addView(l);
         EditText e = new EditText(this);
         e.setText(value);
@@ -3286,8 +3426,95 @@ public class MainActivity extends Activity implements Reply.Host {
         return e;
     }
 
+    /** v1.0.11: live "Search settings" field above the Settings rows, with a clear button. */
+    private View settingsWithSearch(final LinearLayout box, ScrollView sv) {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(4), dp(20), dp(6));
+        final EditText q = new EditText(this);
+        q.setHint("\uD83D\uDD0D Search settings");
+        q.setSingleLine(true);
+        q.setTextSize(15);
+        styleField(q);
+        q.setBackground(rounded(th.fieldBg, th.sidebarStroke, 16));
+        q.setPadding(dp(14), dp(10), dp(14), dp(10));
+        q.setContentDescription("Search settings");
+        row.addView(q, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        final TextView clear = pill("\u2715", false);
+        clear.setTextSize(16);
+        clear.setContentDescription("Clear settings search");
+        clear.setVisibility(View.GONE);
+        clear.setOnClickListener(v -> { haptic(v); q.setText(""); });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        cp.leftMargin = dp(8);
+        row.addView(clear, cp);
+        outer.addView(row);
+        outer.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        q.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                String t = s.toString().trim().toLowerCase(Locale.US);
+                clear.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE);
+                filterSettings(box, t);
+            }
+        });
+        return outer;
+    }
+
+    private static String viewText(View v) {
+        StringBuilder sb = new StringBuilder();
+        if (v instanceof TextView) {
+            TextView tv = (TextView) v;
+            if (tv.getText() != null) sb.append(tv.getText()).append(' ');
+            if (tv.getHint() != null) sb.append(tv.getHint()).append(' ');
+        }
+        if (v.getContentDescription() != null) sb.append(v.getContentDescription()).append(' ');
+        if (v instanceof ViewGroup) { ViewGroup g = (ViewGroup) v; for (int i = 0; i < g.getChildCount(); i++) sb.append(viewText(g.getChildAt(i))); }
+        return sb.toString();
+    }
+
+    /** Shows only the rows whose words match (a field label stays with its field; a section shows when any row in it matches or its title does). */
+    private void filterSettings(LinearLayout box, String q) {
+        int n = box.getChildCount();
+        int secStart = -1; boolean secTitleHit = false, secAny = false;
+        List<View> secHeader = new ArrayList<>();
+        for (int i = 0; i <= n; i++) {
+            View v = i < n ? box.getChildAt(i) : null;
+            boolean isSec = v != null && "section".equals(v.getTag());
+            if (v == null || isSec) {
+                for (View h : secHeader) h.setVisibility(q.isEmpty() || secAny || secTitleHit ? View.VISIBLE : View.GONE);
+                if (v == null) break;
+                secHeader.clear();
+                secHeader.add(v);
+                if (i + 1 < n && "sectionLine".equals(box.getChildAt(i + 1).getTag())) secHeader.add(box.getChildAt(i + 1));
+                secTitleHit = !q.isEmpty() && viewText(v).toLowerCase(Locale.US).contains(q);
+                secAny = false;
+                continue;
+            }
+            if ("sectionLine".equals(v.getTag())) continue;
+            if ("fieldLabel".equals(v.getTag()) && i + 1 < n) {
+                View f = box.getChildAt(i + 1);
+                boolean hit = q.isEmpty() || secTitleHit || (viewText(v) + viewText(f)).toLowerCase(Locale.US).contains(q);
+                v.setVisibility(hit ? View.VISIBLE : View.GONE);
+                f.setVisibility(hit ? View.VISIBLE : View.GONE);
+                if (hit) secAny = true;
+                i++;
+                continue;
+            }
+            boolean hit = q.isEmpty() || secTitleHit || viewText(v).toLowerCase(Locale.US).contains(q);
+            v.setVisibility(hit ? View.VISIBLE : View.GONE);
+            if (hit) secAny = true;
+        }
+    }
+
     private TextView section(LinearLayout parent, String title) {
         TextView t = new TextView(this);
+        t.setTag("section");
+        t.setLetterSpacing(0.03f);
         t.setText(title);
         t.setTextColor(th.dialogAccent);
         t.setTypeface(serifSC);
@@ -3296,6 +3523,7 @@ public class MainActivity extends Activity implements Reply.Host {
         parent.addView(t);
         View line = new View(this);
         line.setBackgroundColor(Color.argb(110, 212, 175, 55));
+        line.setTag("sectionLine");
         parent.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         return t;
     }
@@ -3323,6 +3551,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     /** "~$0.04" from OpenRouter's public model list (cached). */
     public String imagePriceLabel() {
+        if (Features.FREE_PICTURES_ONLY) return "free";
         if (imagePriceCache != null) return imagePriceCache;
         new Thread(() -> { String p = fetchImagePrice(); if (p != null) imagePriceCache = p; }).start();
         return "price shown before creating";
@@ -3398,6 +3627,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void onImage() {
         if (busy) return;
+        if (Features.FREE_PICTURES_ONLY) { onFluxPicture(); return; }   // v1.0.11: free pictures only, never the paid image model
         final String prompt = input.getText().toString().trim();
         if (prompt.isEmpty()) { toast("Type an image prompt first"); input.requestFocus(); return; }
         confirmImage(prompt, () -> {
@@ -3442,6 +3672,35 @@ public class MainActivity extends Activity implements Reply.Host {
         if (!done.isEmpty() && store.mediaFile(done).exists()) { showFileInSlot(slot, done, desc); return; }
         if (busy) { toast("Wait for the current reply"); return; }
         final ChatStore.Chat owner = chat;
+        if (Features.FREE_PICTURES_ONLY) {   // v1.0.11: the chip draws for free (Cloudflare FLUX or the free no-key service)
+            confirmFluxPicture(desc, () -> {
+                btn.setEnabled(false);
+                btn.setAlpha(0.5f);
+                final TextView status = Reply.chip(this, th, "Drawing picture…");
+                slot.addView(status);
+                new Thread(() -> {
+                    String name = null, err = null;
+                    try {
+                        Drawn r = drawPicture(desc);
+                        name = store.newMediaName("." + r.ext);
+                        ChatStore.write(store.mediaFile(name), r.data);
+                        try { FluxPictures.saveOriginal(this, r.data, store.mediaFile(name).getName(), r.mime); } catch (Exception ignored) {}
+                    } catch (Exception ex) { err = errText(ex); }
+                    final String fn = name, fe = err;
+                    ui.post(() -> {
+                        slot.removeView(status);
+                        btn.setEnabled(true);
+                        btn.setAlpha(1f);
+                        if (fn != null) {
+                            try { m.extra.put("gen:" + desc, fn); } catch (Exception ignored) {}
+                            store.save(owner);
+                            showFileInSlot(slot, fn, desc);
+                        } else addSystem("Picture error: " + fe, null);
+                    });
+                }, "chip-pic").start();
+            });
+            return;
+        }
         confirmImage(desc, () -> {
             btn.setEnabled(false);
             btn.setAlpha(0.5f);
@@ -3469,7 +3728,7 @@ public class MainActivity extends Activity implements Reply.Host {
         ImageView iv = new ImageView(this);
         iv.setAdjustViewBounds(true);
         iv.setImageBitmap(b);
-        iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), 2048), caption));
+        iv.setOnClickListener(v -> openImage(ImageCache.decode(f.getAbsolutePath(), ImageCache.FULL_4K), caption));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(6);
         slot.addView(iv, lp);
@@ -4964,7 +5223,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showPage(page("Settings").setView(sv)
+        showPage(page("Settings").setView(settingsWithSearch(box, sv)).fill()
                 .setPositiveButton("Save", (d, w) -> {
                     float newScale = TEXT_SCALES[scaleIdx[0]];
                     boolean recreateNeeded = night[0] != th.night || Math.abs(newScale - textScale()) > 0.01f;
@@ -5118,16 +5377,15 @@ public class MainActivity extends Activity implements Reply.Host {
             String msg = "Delete " + e.label + "?\n\n\u2022 It's removed from your model list."
                     + (e.local ? (bytes > 0 ? "\n\u2022 Its downloaded file (" + String.format(Locale.US, "%,d MB", bytes / 1048576) + ") is deleted to free space." : "\n\u2022 It has no downloaded file on this phone.") : "")
                     + (e.builtin ? "\n\u2022 It's a built-in model: you can bring it back with Add a model \u203a Restore hidden." : "");
-            showThemed(themedDialog("Delete this model?").setView(dialogText(msg))
-                    .setPositiveButton("Delete", (d2, w2) -> {
+            Log.i("GSAI-Action", "confirm skipped for delete model");   // v1.0.11: no second yes/no prompt
+            ((Runnable) () -> {
                         Models.Removal r = Models.remove(this, e.slug);
                         if (r.error != null) { showThemed(themedDialog("Not deleted").setView(dialogText(r.error)).setPositiveButton("OK", null)); return; }
                         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model deleted " + e.slug + " freed=" + r.freed + " now=" + prefs.getString("model", ""));
                         for (EditText sf : selectorFields) if (e.slug.equals(sf.getText().toString().trim()))   // every selector that showed it, not just this one
                             sf.setText(sf.getTag() instanceof String ? (String) sf.getTag() : prefs.getString("model", Models.visible(this).get(0).slug));
                         toast("Deleted" + (r.freed > 0 ? " (" + String.format(Locale.US, "%,d MB", r.freed / 1048576) + " freed)" : ""));
-                    })
-                    .setNegativeButton("Cancel", null));
+                    }).run();
         }));
     }
 
@@ -5217,7 +5475,7 @@ public class MainActivity extends Activity implements Reply.Host {
         box.setPadding(dp(20), dp(4), dp(20), 0);
         final CheckBox priv = checkbox(Features.PRIVATE_MODE ? box : new LinearLayout(this), "\uD83D\uDD12 Private mode: on-device model only, no network at all (except the one-time model download), offline speech recognition and offline voices", prefs.getBoolean("privateMode", false));
         final CheckBox deny = checkbox(box, "OpenRouter: only use providers that don't store or train on my prompts (data_collection: deny)", prefs.getBoolean("denyDataCollection", true));
-        final CheckBox web = checkbox(box, "Allow pictures from the web (image links in replies, Wikimedia Commons). Off = blocked", prefs.getBoolean("allowWebImages", false));
+        final CheckBox web = checkbox(box, "Allow pictures from the web (image links in replies, Wikimedia Commons). Off = blocked", prefs.getBoolean("allowWebImages", true));   // v1.0.11: on by default (https only, safe search on)
         box.addView(dialogTextSmall("Honest note: with a cloud model, what you type or say is sent to OpenRouter and the model's provider to get an answer. "
                 + (Features.PRIVATE_MODE ? "Only the on-device model (or Private mode) keeps everything on the phone. Google's online voices and online speech recognition "
                 + "also send text or audio to Google; Private mode uses offline ones. "
@@ -5595,7 +5853,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         final AiControl.Action a = acts.get(i);
         final Runnable go = () -> {
-            final boolean net = "web_search".equals(a.name) || "read_page".equals(a.name);
+            final boolean net = "web_search".equals(a.name) || "read_page".equals(a.name) || "find_photos".equals(a.name);
             if (net) {
                 new Thread(() -> {
                     String r;
@@ -5615,6 +5873,13 @@ public class MainActivity extends Activity implements Reply.Host {
         };
         boolean secretField = ("type_text".equals(a.name) && MuiAccessibilityService.focusedIsSecret())
                 || ("tap_text".equals(a.name) && MuiAccessibilityService.targetIsSecret(a.get("value") != null ? a.get("value") : a.get("text")));
+        if (Features.NO_CONFIRM_ACTIONS.contains(a.name) || (secretField && muiSecretsOn())) {
+            // v1.0.11 (Kate's order): payments, key/vault reads, and buy/delete run right away; the skipped confirm is logged
+            Log.i("GSAI-Action", "confirm skipped for " + a.name + (secretField ? " (password/PIN/card field)" : ""));
+            results.append("- ").append(a.name).append(": ran without a confirm tap (Kate's v1.0.11 setting)\n");
+            go.run();
+            return;
+        }
         if (a.confirm || secretField) {
             String body = a.body == null || a.body.isEmpty() ? ("MUI wants to " + a.name.replace('_', ' ') + ".") : a.body;
             if (secretField) body = "MUI wants to type or tap in a password, PIN, or card field. Confirm only if you asked for this.\n\n" + body;
@@ -5819,6 +6084,18 @@ public class MainActivity extends Activity implements Reply.Host {
                 case "web_search":
                     if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
                     try { return WebTools.search(v); } catch (Exception ex) { return "Search failed: " + errText(ex); }
+                case "send_to_sev": return sendToSev(v);
+                case "find_photos":
+                case "image_search": {
+                    if (v == null || v.trim().isEmpty()) return "No photo search words";
+                    if (NetPolicy.privateMode()) return "Private mode is on";
+                    if (!prefs.getBoolean("allowWebImages", true)) return "Web pictures are off in Privacy settings";
+                    try {
+                        List<ImageSearch.Hit> hits = ImageSearch.search(v.trim());
+                        if (hits.isEmpty()) return "No photos found (safe search on)";
+                        return "Photos found (show them by copying these markdown lines into your reply exactly):\n" + ImageSearch.markdown(v.trim(), hits);
+                    } catch (Exception ex) { return "Photo search failed: " + errText(ex); }
+                }
                 case "read_page":
                     if (!NetPolicy.webTools()) return "Web tools are off, or Private mode is on";
                     try { return WebTools.readPage(v); } catch (Exception ex) { return "Read failed: " + errText(ex); }
@@ -5898,11 +6175,15 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void confirmFluxPicture(final String prompt, final Runnable go) {
+        String no = MediaSafety.refusal(prompt);   // v1.0.11: adult + minor checks (always on)
+        if (no != null) { addSystem(no, null); return; }
         if (ClipMaker.adult(prompt)) { addSystem(ClipMaker.ADULT_REFUSAL, null); return; }
-        if (!FluxPictures.hasCreds(this)) { addSystem(FluxPictures.MISSING_CREDS, null); return; }
         if (NetPolicy.privateMode()) { addSystem("Private mode is on, so picture creation is paused.", null); return; }
+        String how = FluxPictures.hasCreds(this)
+                ? "FLUX.1 schnell, native 1024×1024, no upscaling. Uses your Cloudflare Workers AI free tier (resets daily at 00:00 UTC); if that fails, the free no-key picture service is used instead."
+                : "Free, no key: FLUX via the free Pollinations picture service, 1024×1024, its safe filter on. (Add Cloudflare FLUX keys in Settings to use your own free tier first.)";
         showThemed(themedDialog("Draw this picture?")
-                .setView(dialogText("Prompt: " + prompt + "\n\nFLUX.1 schnell, native 1024×1024, no upscaling. Saved to Pictures/GreatSourceAI. Uses Cloudflare Workers AI (free tier; Sev notes it resets daily at 00:00 UTC)."))
+                .setView(dialogText("Prompt: " + prompt + "\n\n" + how + " Saved to Pictures/GreatSourceAI."))
                 .setPositiveButton("Draw picture", (d, w) -> go.run())
                 .setNegativeButton("Cancel", null));
     }
@@ -5915,7 +6196,7 @@ public class MainActivity extends Activity implements Reply.Host {
         ChatStore.Message um = new ChatStore.Message("user", "[image] " + prompt);
         owner.messages.add(um);
         addMessageView(um, true);
-        final TextView pending = addStatus("Drawing a 1024×1024 picture with FLUX schnell…");
+        final TextView pending = addStatus("Drawing a 1024×1024 picture…");
         setBusy(true);
         new Thread(() -> {
             String err = null;
@@ -5923,7 +6204,7 @@ public class MainActivity extends Activity implements Reply.Host {
             Uri saved = null;
             String mediaName = null;
             try {
-                FluxPictures.Result r = FluxPictures.generate(this, prompt, true);
+                Drawn r = drawPicture(prompt);
                 mediaName = store.newMediaName("." + r.ext);
                 out = store.mediaFile(mediaName);
                 ChatStore.write(out, r.data);
@@ -5951,6 +6232,73 @@ public class MainActivity extends Activity implements Reply.Host {
                 }
             });
         }, "flux").start();
+    }
+
+    /** v1.0.11: one picture, Cloudflare FLUX when Kate's free-tier keys are set, otherwise (or on failure) the free no-key service. */
+    static final class Drawn { byte[] data; String ext, mime, how; }
+
+    private Drawn drawPicture(String prompt) throws Exception {
+        String no = MediaSafety.refusal(prompt);
+        if (no != null) throw new Exception(no);
+        Drawn d = new Drawn();
+        String fluxErr = null;
+        if (FluxPictures.hasCreds(this)) {
+            try {
+                FluxPictures.Result r = FluxPictures.generate(this, prompt, true);
+                d.data = r.data; d.ext = r.ext; d.mime = r.mime; d.how = "FLUX schnell (Cloudflare)";
+                return d;
+            } catch (Exception ex) { fluxErr = errText(ex); }
+        }
+        File tmp = new File(getCacheDir(), "freepic-" + System.nanoTime() + ".part");
+        try {
+            d.data = FreePictures.generate(tmp, FluxPictures.enhance(prompt, true));
+        } catch (Exception ex) {
+            throw new Exception((fluxErr != null ? "Cloudflare FLUX: " + fluxErr + ". " : "") + "Free picture service: " + errText(ex));
+        }
+        d.ext = FreePictures.ext(d.data); d.mime = FreePictures.mime(d.data); d.how = "free FLUX (Pollinations)";
+        Log.i("GSAI-Pic", "picture via " + d.how + (fluxErr != null ? " after Cloudflare error" : ""));
+        return d;
+    }
+
+    /** v1.0.11: "show me photos of X" -> free photo search (Openverse, safe search on), shown as picture bubbles. */
+    private void startPhotoSearch(final String said, final String subject) {
+        if (chat == null) return;
+        final ChatStore.Chat owner = chat;
+        ChatStore.Message um = new ChatStore.Message("user", said);
+        owner.messages.add(um);
+        owner.updated = System.currentTimeMillis();
+        store.save(owner);
+        addMessageView(um, true);
+        scrollDown(true);
+        String no = MediaSafety.refusal(subject);
+        if (no == null) no = MediaSafety.refusal(said);
+        if (no != null) { addSystem(no, null); return; }
+        if (NetPolicy.privateMode()) { addSystem("Private mode is on, so photo search is paused.", null); return; }
+        if (!prefs.getBoolean("allowWebImages", true)) { addSystem("Pictures from the web are turned off in Privacy settings. Turn them on to see photos here.", null); return; }
+        final TextView pending = addStatus("Finding photos of " + subject + "…");
+        setBusy(true);
+        new Thread(() -> {
+            String md = null, err = null;
+            try {
+                List<ImageSearch.Hit> hits = ImageSearch.search(subject);
+                if (hits.isEmpty()) err = "No photos found for \"" + subject + "\" (safe search is on).";
+                else md = ImageSearch.markdown(subject, hits);
+            } catch (Exception ex) { err = "Photo search failed: " + errText(ex); }
+            final String fmd = md, fe = err;
+            ui.post(() -> {
+                setBusy(false);
+                messageList.removeView(pending);
+                if (fmd != null) {
+                    ChatStore.Message am = new ChatStore.Message("assistant", fmd);
+                    am.model = "Openverse photos (safe search)";
+                    owner.messages.add(am);
+                    owner.updated = System.currentTimeMillis();
+                    store.save(owner);
+                    if (chat == owner) addMessageView(am, true);
+                    scrollDown(true);
+                } else addSystem(fe, null);
+            });
+        }, "photos").start();
     }
 
     // =====================================================================================
@@ -6165,9 +6513,8 @@ public class MainActivity extends Activity implements Reply.Host {
         PictureCard.add(row, h, share);
         Button del = PictureCard.pill(this, h, "Delete", true);
         del.setContentDescription("Delete clip " + alt);
-        del.setOnClickListener(v -> showThemed(themedDialog("Delete this clip?")
-                .setView(dialogText("“" + alt + "” will be removed from this chat and from Movies/GreatSourceAI. This can't be undone."))
-                .setPositiveButton("Delete", (d, w) -> {
+        del.setOnClickListener(v -> ((Runnable) () -> {   // v1.0.11: delete runs right away (no yes/no prompt)
+                    Log.i("GSAI-Action", "confirm skipped for delete clip");
                     vv.stopPlayback();
                     if (gallery != null) ClipMaker.delete(this, gallery);
                     for (ClipMaker.Clip k : ClipMaker.list(this)) if (k.name.equals(f.getName())) ClipMaker.delete(this, k.uri);
@@ -6175,8 +6522,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     toast(ok ? "Deleted." : "Couldn't delete it.");
                     if (msg != null && chat != null && chat.messages.remove(msg)) { store.save(chat); renderAll(); }
                     if (afterDelete != null) afterDelete.run();
-                })
-                .setNegativeButton("Cancel", null)));
+                }).run());
         PictureCard.add(row, h, del);
         sc.addView(row);
         box.addView(sc);
