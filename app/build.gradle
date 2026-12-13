@@ -6,8 +6,8 @@ android {
         applicationId 'com.unfiltered.chat'
         minSdk 24
         targetSdk 34
-        versionCode 31
-        versionName '1.0.15'
+        versionCode 32
+        versionName '1.0.16'
         def bake = project.hasProperty('bakeKeys')   // v1.0.5: box env keys are never baked in unless asked for explicitly
         def presetKey = bake ? (System.getenv('OPENROUTER_API_KEY') ?: '') : ''
         def presetCfAcct = bake ? (System.getenv('CF_ACCOUNT_ID') ?: '') : ''
