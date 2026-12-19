@@ -55,7 +55,7 @@ public class StyleTokensTest {
         for (String f : new String[]{"MainActivity.java", "Reply.java", "SourceSuiteUi.java", "DialogueScreen.java"})
             assertFalse(f, src(A + f).contains("new GradientDrawable("));
         String px = src("app/src/main/res/values/plasma.xml");
-        assertTrue(px.contains("<color name="plasma_stroke">#E8B949</color>"));
+        assertTrue(px.contains("<color name=\"plasma_stroke\">#E8B949</color>"));
         assertTrue(src("app/src/main/res/drawable/bg_plasma_button.xml").contains("22dp"));
         String gt = src(A + "GoldTrim.java");
         assertTrue(gt.contains("ANTI_ALIAS_FLAG") && gt.contains("StyleTokens.GOLD_STOPS") && gt.contains("HIGHLIGHT"));
@@ -64,7 +64,7 @@ public class StyleTokensTest {
         String t = src(A + "Theme.java");
         assertTrue(t.contains("#0D2B6B") && t.contains("#1B4FBF") && t.contains("#4B8DF0") && t.contains("#8EC0FA") && t.contains("#FAF7F2") && t.contains("#FFAD7A") && t.contains("#FF945E"));
         assertTrue(t.contains("#E8B949") && t.contains("#D49B2A"));
-        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name="plasma_fill">#E60D2B6B</color>"));
+        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name=\"plasma_fill\">#E60D2B6B</color>"));
     }
     @Test public void safetyFiltersStillThere() throws Exception {
         assertTrue(Files.exists(res(A + "MediaSafety.java")));
