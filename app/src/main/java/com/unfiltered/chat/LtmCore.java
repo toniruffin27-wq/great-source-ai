@@ -149,7 +149,7 @@ final class LtmCore {
 
     private static final Pattern SECRET = Pattern.compile(
             "(?i)(password|passcode|pass code|\\bpin\\b|api[ _-]?key|secret|token|otp|one[- ]time code|verification code|security code|cvv|card number|"
-                    + "\\bsk-[A-Za-z0-9]{8,}|\\bgh[pousr]_[A-Za-z0-9]{10,}|\\bAKIA[0-9A-Z]{12,}|\\b\\d{13,19}\\b)");
+                    + "\\bsk-[A-Za-z0-9_-]{8,}|\\bgh[pousr]_[A-Za-z0-9]{10,}|\\bAKIA[0-9A-Z]{12,}|\\b\\d{13,19}\\b)");
 
     /** Never store secrets (passwords, codes, keys, card numbers) or trivial text. */
     static boolean worthStoring(String role, String text) {
