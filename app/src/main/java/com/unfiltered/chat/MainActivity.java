@@ -3572,8 +3572,7 @@ public class MainActivity extends Activity implements Reply.Host {
             ChatStore.Chat c = store.create();
             if (h.title != null && !h.title.isEmpty()) { c.title = h.title; c.customTitle = true; }
             if (h.summary != null && !h.summary.isEmpty()) {
-                ChatStore.Message ctxMsg = new ChatStore.Message("assistant", "Continued from " + LtmCore.appLabel(h.from) + ":
-" + h.summary);
+                ChatStore.Message ctxMsg = new ChatStore.Message("assistant", "Continued from " + LtmCore.appLabel(h.from) + ":\n" + h.summary);
                 c.messages.add(ctxMsg);
             }
             store.save(c);
