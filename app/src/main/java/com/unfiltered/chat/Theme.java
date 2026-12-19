@@ -37,9 +37,10 @@ public final class Theme {
     public static final int MATTE_GOLD = 0xFFA47620, MATTE_GOLD_DEEP = 0xFF7D5512;
 
     private Theme(boolean night) {
-        // v1.0.18: Day and Night share the approved v7 gold-to-peach wallpaper and readable dark-text chrome
-        // (zero blue in either mode). The flag itself is kept so the Day/Night switch still toggles and persists.
-        this.night = night;
+        // v1.0.18: Day and Night share the approved v7 gold-to-peach wallpaper, so the dark-chrome branches
+        // (light text on translucent black chips) are never used and every screen keeps readable dark text.
+        // The saved Day/Night choice itself is still flipped and persisted by the switch.
+        this.night = false;
         if (!night) {
             // v1.0.18 v7: velvety matte gold top -> champagne -> light-to-dark matte peach (zero blue)
             baseTop = c("#D6B874"); baseMid = c("#DFC68E"); baseBottom = c("#AE5B35");

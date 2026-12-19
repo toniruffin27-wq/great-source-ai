@@ -42,7 +42,7 @@ public class ClassicVisual1017Test {
     @Test public void dayAndNightShareV7PaletteWithNoBlueAnywhere() throws Exception {
         String t = src(A + "Theme.java");
         assertEquals(2, t.split("skyColors = CLASSIC_SKY;", -1).length - 1);
-        assertTrue("Day/Night flag preserved", t.contains("this.night = night;"));
+        assertTrue("readable dark-text chrome in both modes", t.contains("this.night = false;"));
         for (String f : new String[]{"Theme.java", "LuxeTokens.java", "StyleTokens.java", "SacredGeometry.java", "DialogueScreen.java", "LuxeUi.java", "MainActivity.java", "AtelierGlyphs.java"}) {
             String s = src(A + f).toUpperCase();
             for (String blue : new String[]{"B8D9F2", "D3E7F7", "0D2B6B", "1B4FBF", "081940", "0A1E4D", "0B1A40", "4B8DF0", "8EC0FA"})
