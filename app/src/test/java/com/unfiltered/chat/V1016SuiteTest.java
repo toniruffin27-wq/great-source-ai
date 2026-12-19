@@ -148,7 +148,7 @@ public class V1016SuiteTest {
         assertTrue(LtmCore.worthStoring("fact", "Kate uses a Samsung Galaxy Tab S11"));
         List<String> terms = LtmCore.terms("Samsung Galaxy Tab S11 display");
         assertTrue(terms.contains("samsung"));
-        assertTrue(terms.contains("tablet") || terms.contains("s11"));
+        assertTrue(terms.contains("galaxy") && terms.contains("display"));
         LtmCore.Rec rec = new LtmCore.Rec(1L, EcosystemPins.GSAI, "fact", "Kate uses a Tab S11", 1_760_000_000_000L, 1.0);
         String block = LtmCore.promptBlock(Collections.singletonList(rec), 1_760_000_100_000L);
         assertTrue(block.contains("Tab S11"));
