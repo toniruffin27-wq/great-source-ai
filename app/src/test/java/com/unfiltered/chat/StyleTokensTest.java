@@ -7,15 +7,18 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import org.junit.Test;
 
-/** v1.0.13: Apple-style type, Apple-style roundness and 4K metallic gold trim tokens (and that GSAI's own colours stayed). */
+/** v1.0.16: Apple-style roundness, 4K metallic gold trim, Great Source AI editorial serif headings, and unified bold color grade. */
 public class StyleTokensTest {
-    static String src(String p) throws Exception { return new String(Files.readAllBytes(Paths.get(p)), StandardCharsets.UTF_8); }
+    static java.nio.file.Path res(String p) { java.nio.file.Path a = Paths.get(p); if (Files.exists(a)) return a; if (p.startsWith("app/")) { java.nio.file.Path b = Paths.get(p.substring(4)); if (Files.exists(b)) return b; } return a; }
+    static String src(String p) throws Exception { return new String(Files.readAllBytes(res(p)), StandardCharsets.UTF_8); }
     static final String A = "app/src/main/java/com/unfiltered/chat/";
 
-    @Test public void appleType() {
+    @Test public void appleAndEditorialType() {
         assertEquals("sans-serif", StyleTokens.FONT_REGULAR);
         assertEquals("sans-serif-medium", StyleTokens.FONT_MEDIUM);
         assertEquals("sans-serif-light", StyleTokens.FONT_LIGHT);
+        assertEquals("serif", StyleTokens.FONT_EDITORIAL_SERIF);
+        assertEquals(StyleTokens.FONT_EDITORIAL_SERIF, StyleTokens.familyFor(true, 22));
         assertEquals(StyleTokens.FONT_MEDIUM, StyleTokens.familyFor(true, 15));
         assertEquals(StyleTokens.FONT_LIGHT, StyleTokens.familyFor(false, 40));
         assertEquals(StyleTokens.FONT_REGULAR, StyleTokens.familyFor(false, 15));
@@ -32,14 +35,14 @@ public class StyleTokensTest {
         assertEquals(22f, StyleTokens.radius(22), 0);
     }
     @Test public void goldTrim() {
-        assertArrayEquals(new String[]{"#FFF2B2", "#E6BE68", "#C89B3C", "#8F6B24"}, StyleTokens.GOLD_STOPS_HEX);
+        assertArrayEquals(new String[]{"#FFF2B2", "#E8B949", "#D49B2A", "#8F6B24"}, StyleTokens.GOLD_STOPS_HEX);
         for (int i = 0; i < 4; i++) assertEquals((int) Long.parseLong("FF" + StyleTokens.GOLD_STOPS_HEX[i].substring(1), 16), StyleTokens.GOLD_STOPS[i]);
         assertEquals(StyleTokens.GOLD_STOPS.length, StyleTokens.GOLD_POSITIONS.length);
         assertEquals(0f, StyleTokens.trimDp(0), 0);
         for (float req : new float[]{1f, 1.5f, 2f, 3f}) { float t = StyleTokens.trimDp(req); assertTrue(t >= 1.25f && t <= 1.5f); }
         assertEquals(StyleTokens.HAIRLINE_DP, StyleTokens.trimDp(0.5f), 0);
         assertTrue(StyleTokens.isDanger(0xFFC0503A) && StyleTokens.isDanger(0xFFFF6B6B));
-        assertFalse(StyleTokens.isDanger(0xFFD4AF37) || StyleTokens.isDanger(0xFFC89B3C) || StyleTokens.isDanger(0x22000000));
+        assertFalse(StyleTokens.isDanger(0xFFD4AF37) || StyleTokens.isDanger(0xFFE8B949) || StyleTokens.isDanger(0x22000000));
         assertEquals(1f, StyleTokens.trimAlpha(0xFFD4AF37), 0);
         assertTrue(StyleTokens.trimAlpha(0x22000000) > 0.5f);
     }
@@ -52,20 +55,19 @@ public class StyleTokensTest {
         for (String f : new String[]{"MainActivity.java", "Reply.java", "SourceSuiteUi.java", "DialogueScreen.java"})
             assertFalse(f, src(A + f).contains("new GradientDrawable("));
         String px = src("app/src/main/res/values/plasma.xml");
-        assertTrue(px.contains("<color name=\"plasma_stroke\">#E6BE68</color>"));
+        assertTrue(px.contains("<color name="plasma_stroke">#E8B949</color>"));
         assertTrue(src("app/src/main/res/drawable/bg_plasma_button.xml").contains("22dp"));
         String gt = src(A + "GoldTrim.java");
         assertTrue(gt.contains("ANTI_ALIAS_FLAG") && gt.contains("StyleTokens.GOLD_STOPS") && gt.contains("HIGHLIGHT"));
     }
-    @Test public void greatSourceBackgroundUnchanged() throws Exception {
-        // Kate, Dec 12: only Sevz gets the colour change; Great Source AI keeps its own sky and peach.
+    @Test public void unifiedBoldColorGradeApplied() throws Exception {
         String t = src(A + "Theme.java");
-        assertTrue(t.contains("baseTop = c(\"#7EC8F0\"); baseMid = c(\"#FFE5D4\"); baseBottom = c(\"#FFD8BE\");"));
-        assertTrue(t.contains("baseTop = c(\"#1C1C20\"); baseMid = c(\"#2A1C18\"); baseBottom = c(\"#3D2A22\");"));
-        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name=\"plasma_fill\">#E60A1220</color>"));
+        assertTrue(t.contains("#0D2B6B") && t.contains("#1B4FBF") && t.contains("#4B8DF0") && t.contains("#8EC0FA") && t.contains("#FAF7F2") && t.contains("#FFAD7A") && t.contains("#FF945E"));
+        assertTrue(t.contains("#E8B949") && t.contains("#D49B2A"));
+        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name="plasma_fill">#E60D2B6B</color>"));
     }
     @Test public void safetyFiltersStillThere() throws Exception {
-        assertTrue(new java.io.File(A + "MediaSafety.java").exists());
+        assertTrue(Files.exists(res(A + "MediaSafety.java")));
         String m = src(A + "MainActivity.java");
         assertTrue(m.contains("ClipMaker.adult(prompt)"));
     }

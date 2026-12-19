@@ -43,7 +43,7 @@
             <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
         </intent>
     </queries>
-    <application android:largeHeap="true" android:hardwareAccelerated="true" android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
+    <application android:largeHeap="true" android:hardwareAccelerated="true" android:resizeableActivity="true" android:label="Great Source AI" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
@@ -86,6 +86,7 @@
                 <action android:name="com.unfiltered.chat.action.MIC" />
                 <action android:name="com.unfiltered.chat.action.DIALOGUE" />
                 <action android:name="com.unfiltered.chat.action.SEND_TO_GSAI" />
+                <action android:name="com.sourceai.action.ECOSYSTEM_HANDOFF" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
@@ -118,6 +119,11 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_usage_info" />
+        </receiver>
+            <receiver android:name=".EcosystemEventReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.sourceai.action.ECOSYSTEM_EVENT" />
+            </intent-filter>
         </receiver>
     </application>
 </manifest>

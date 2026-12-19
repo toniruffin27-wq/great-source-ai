@@ -1,19 +1,20 @@
 package com.unfiltered.chat;
 
 /**
- * v1.0.13 Source suite style tokens (shared with Sevz and SourceBots; Great Source AI keeps its own background colours). Pure Java, unit-tested.
- *  - Apple-style type: clean humanist sans-serif (Android's sans-serif families), SF-Pro-like tracking and hierarchy.
- *  - Apple-style roundness: 22-24 dp pills and buttons, 18-20 dp cards and panels, 16 dp inputs.
- *  - Crisp 4K metallic gold trim: a multi-stop gold gradient stroke (1.25-1.5 dp, anti-aliased at full density) with a
- *    thin inner highlight, on buttons, cards, inputs, bars and frames.
+ * v1.0.16 Source suite style tokens — Apple-style roundness & 4K metallic gold trim (#E8B949 / #D49B2A),
+ * paired with Great Source AI's distinct serif editorial research atelier display typography. Pure Java, unit-tested.
  */
 final class StyleTokens {
     private StyleTokens() {}
 
     // ---------- type ----------
     static final String FONT_REGULAR = "sans-serif", FONT_MEDIUM = "sans-serif-medium", FONT_LIGHT = "sans-serif-light";
+    /** Distinct Great Source AI editorial atelier display & headline family (literary serif). */
+    static final String FONT_EDITORIAL_SERIF = "serif";
     /** Text at or above this size (sp) that isn't bold uses the light weight (Apple's large display numbers / titles). */
     static final float LIGHT_FROM_SP = 34f;
+    /** Editorial headings at or above this size (sp) when bold use Great Source AI's literary serif. */
+    static final float SERIF_HEADING_FROM_SP = 20f;
 
     /** SF-Pro-like tracking (em): tighter for large text, slightly open for small text, neutral for body. */
     static float letterSpacingFor(float sizeSp) {
@@ -23,8 +24,9 @@ final class StyleTokens {
         return 0f;
     }
 
-    /** Which family a text gets: bold -> medium (Apple semibold look), big non-bold -> light, everything else -> regular. */
+    /** Which family a text gets: bold headlines -> editorial serif, bold UI -> medium, big non-bold -> light, body -> regular. */
     static String familyFor(boolean bold, float sizeSp) {
+        if (bold && sizeSp >= SERIF_HEADING_FROM_SP) return FONT_EDITORIAL_SERIF;
         if (bold) return FONT_MEDIUM;
         if (sizeSp >= LIGHT_FROM_SP) return FONT_LIGHT;
         return FONT_REGULAR;
@@ -38,12 +40,12 @@ final class StyleTokens {
     /** Apple-style radius for a requested one: keeps any larger radius, lifts anything smaller to the 16 dp floor. */
     static float radius(float requestedDp) { return Math.max(R_MIN, requestedDp); }
 
-    // ---------- gold trim ----------
-    static final String[] GOLD_STOPS_HEX = {"#FFF2B2", "#E6BE68", "#C89B3C", "#8F6B24"};
-    static final int[] GOLD_STOPS = {0xFFFFF2B2, 0xFFE6BE68, 0xFFC89B3C, 0xFF8F6B24};
+    // ---------- 4K metallic gold trim ----------
+    static final String[] GOLD_STOPS_HEX = {"#FFF2B2", "#E8B949", "#D49B2A", "#8F6B24"};
+    static final int[] GOLD_STOPS = {0xFFFFF2B2, 0xFFE8B949, 0xFFD49B2A, 0xFF8F6B24};
     static final float[] GOLD_POSITIONS = {0f, 0.35f, 0.7f, 1f};
     /** Fill for gold buttons (light to deep, same family as the trim). */
-    static final int[] GOLD_FILL = {0xFFFFF2B2, 0xFFE6BE68, 0xFFC89B3C};
+    static final int[] GOLD_FILL = {0xFFFFF2B2, 0xFFE8B949, 0xFFD49B2A};
     static final float TRIM_MIN_DP = 1.25f, TRIM_MAX_DP = 1.5f, TRIM_DP = 1.4f, HAIRLINE_DP = 1.0f;
     /** Inner highlight line just inside the trim. */
     static final float HIGHLIGHT_DP = 0.6f;

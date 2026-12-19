@@ -219,11 +219,10 @@ final class BotManagerScreen extends FrameLayout {
         }, "bots-delete").start();
     }
 
-    private void audit(EcosystemClient.Bot b, String via, boolean ok) {
-        try (FileWriter w = new FileWriter(new File(getContext().getFilesDir(), "bot-deletions.log"), true)) {
-            String ts = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(new Date());
-            w.write("{\"botId\":\"" + b.id.replace("\"", "") + "\",\"name\":\"" + b.name.replace("\"", "") + "\",\"timestamp\":\"" + ts
-                    + "\",\"confirmed\":true,\"via\":\"" + via + "\",\"result\":\"" + (ok ? "deleted" : "failed") + "\"}\n");
+    private void audit(EcosystemClient.Bot b, String via, boolean ok) {   // v1.0.16: shared readable audit format (DeletionAudit)
+        try (FileWriter w = new FileWriter(new File(getContext().getFilesDir(), DeletionAudit.FILE), true)) {
+            w.write(DeletionAudit.line("bot", b.name, b.id, via, ok, new Date()));
         } catch (Exception ignored) {}
+        if (ok) EcosystemBus.get(getContext()).itemDeleted("bot", b.name);
     }
 }

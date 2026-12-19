@@ -2,9 +2,13 @@ package com.unfiltered.chat;
 
 import static org.junit.Assert.*;
 
-import com.sun.net.httpserver.HttpServer;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -14,7 +18,8 @@ import org.junit.Test;
 
 /** v1.0.13: the shared Source Voice protocol (127.0.0.1:8096, Kokoro-82M) used by Sevz, Great Source AI and SourceBots. */
 public class SourceVoiceTest {
-    static String src(String p) throws Exception { return new String(Files.readAllBytes(Paths.get(p)), StandardCharsets.UTF_8); }
+    static java.nio.file.Path res(String p) { java.nio.file.Path a = Paths.get(p); if (Files.exists(a)) return a; if (p.startsWith("app/")) { java.nio.file.Path b = Paths.get(p.substring(4)); if (Files.exists(b)) return b; } return a; }
+    static String src(String p) throws Exception { return new String(Files.readAllBytes(res(p)), StandardCharsets.UTF_8); }
 
     @Test public void sameEndpointAndVoicesAsSevz() {
         assertEquals("http://127.0.0.1:8096", SourceVoice.base());
@@ -47,15 +52,59 @@ public class SourceVoiceTest {
         assertEquals(1.0f, SourceVoice.speedFromRate(Float.NaN), 0.001);
     }
     @Test public void talksToARealLoopbackServer() throws Exception {
-        HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final ServerSocket s = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
         final byte[] wav = VoiceTextTest.wav(24000, new short[]{0, 4000, 8000, 4000, 0, 0});
         final String[] gotBody = {null};
-        s.createContext("/health", ex -> { byte[] b = "{\"ok\": true, \"engine\": \"kokoro\", \"model\": \"kokoro-v1.0-int8\", \"sample_rate\": 24000, \"voices\": [\"af_heart\", \"am_michael\", \"bm_george\"]}".getBytes(StandardCharsets.UTF_8); ex.sendResponseHeaders(200, b.length); try (OutputStream o = ex.getResponseBody()) { o.write(b); } });
-        s.createContext("/tts", ex -> { try { gotBody[0] = new String(SourceVoice.read(ex.getRequestBody(), 65536), StandardCharsets.UTF_8); } catch (Exception e) { throw new java.io.IOException(e); } ex.getResponseHeaders().add("Content-Type", "audio/wav"); ex.sendResponseHeaders(200, wav.length); try (OutputStream o = ex.getResponseBody()) { o.write(wav); } });
-        s.start();
+        final boolean[] running = {true};
+        Thread srv = new Thread(() -> {
+            while (running[0]) {
+                try (Socket sock = s.accept()) {
+                    InputStream in = new BufferedInputStream(sock.getInputStream());
+                    ByteArrayOutputStream hdr = new ByteArrayOutputStream();
+                    int prev = 0, cur, crlf = 0;
+                    while ((cur = in.read()) != -1) {
+                        hdr.write(cur);
+                        if ((prev == '\r' && cur == '\n') || cur == '\n') {
+                            crlf++;
+                            if (hdr.size() >= 4) {
+                                byte[] hb = hdr.toByteArray();
+                                int n = hb.length;
+                                if (hb[n - 4] == '\r' && hb[n - 3] == '\n' && hb[n - 2] == '\r' && hb[n - 1] == '\n') break;
+                            }
+                        }
+                        prev = cur;
+                    }
+                    String head = hdr.toString("ISO-8859-1");
+                    String firstLine = head.split("\r?\n")[0];
+                    int contentLen = 0;
+                    for (String hl : head.split("\r?\n")) {
+                        if (hl.toLowerCase(java.util.Locale.US).startsWith("content-length:"))
+                            contentLen = Integer.parseInt(hl.substring(15).trim());
+                    }
+                    byte[] reqBody = new byte[contentLen];
+                    int off = 0;
+                    while (off < contentLen) { int r = in.read(reqBody, off, contentLen - off); if (r < 0) break; off += r; }
+                    OutputStream out = sock.getOutputStream();
+                    if (firstLine.contains("/health")) {
+                        byte[] b = "{\"ok\": true, \"engine\": \"kokoro\", \"model\": \"kokoro-v1.0-int8\", \"sample_rate\": 24000, \"voices\": [\"af_heart\", \"am_michael\", \"bm_george\"]}".getBytes(StandardCharsets.UTF_8);
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                        out.write(b);
+                    } else if (firstLine.contains("/tts")) {
+                        gotBody[0] = new String(reqBody, StandardCharsets.UTF_8);
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: " + wav.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                        out.write(wav);
+                    } else {
+                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                    }
+                    out.flush();
+                } catch (Exception ignored) { if (!running[0]) break; }
+            }
+        }, "sv-test-http");
+        srv.setDaemon(true);
+        srv.start();
         int old = SourceVoice.port;
         try {
-            SourceVoice.port = s.getAddress().getPort();
+            SourceVoice.port = s.getLocalPort();
             SourceVoice.forget();
             assertTrue(SourceVoice.available());
             assertEquals("kokoro", SourceVoice.engine());
@@ -66,7 +115,7 @@ public class SourceVoiceTest {
             assertNotNull(VoiceText.parseWav(got));
         } catch (Exception e) {
             throw e;
-        } finally { s.stop(0); SourceVoice.port = old; SourceVoice.forget(); }
+        } finally { running[0] = false; try { s.close(); } catch (Exception ignored) {} SourceVoice.port = old; SourceVoice.forget(); }
     }
     @Test public void downServerFallsBack() throws Exception {
         int old = SourceVoice.port;

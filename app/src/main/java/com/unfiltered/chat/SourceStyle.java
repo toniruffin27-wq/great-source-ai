@@ -11,11 +11,9 @@ import java.util.IdentityHashMap;
 import java.util.Set;
 
 /**
- * v1.0.13: Apple-style typography for every screen, button, input, card and dialog (Source suite style).
- * Walks a view tree and gives every TextView (Button and EditText included) the clean humanist sans-serif families from
- * {@link StyleTokens}: bold -> sans-serif-medium (semibold look), large -> sans-serif-light, body -> sans-serif, with
- * SF-Pro-like tracking. Installed once on the window's root, it re-runs (debounced) whenever the layout changes, so
- * views added later (messages, pages, pop-ups) get it too. Exempt typefaces (the gold script wordmark) are left alone.
+ * v1.0.16: Great Source AI Editorial Research Atelier typography on top of Apple-style UI polish.
+ * Bold headlines (>= 20 sp) use literary serif; UI controls and body use clean Apple-style sans-serif families
+ * with SF-Pro-like tracking. Installed once on the window's root and re-run (debounced) on layout changes.
  */
 final class SourceStyle {
     private SourceStyle() {}
@@ -25,11 +23,16 @@ final class SourceStyle {
     static final Typeface LIGHT = Typeface.create(StyleTokens.FONT_LIGHT, Typeface.NORMAL);
     static final Typeface ITALIC = Typeface.create(StyleTokens.FONT_REGULAR, Typeface.ITALIC);
     static final Typeface MEDIUM_ITALIC = Typeface.create(StyleTokens.FONT_MEDIUM, Typeface.ITALIC);
+    static final Typeface SERIF_HEADING = Typeface.create(StyleTokens.FONT_EDITORIAL_SERIF, Typeface.BOLD);
+    static final Typeface SERIF_ITALIC = Typeface.create(StyleTokens.FONT_EDITORIAL_SERIF, Typeface.BOLD_ITALIC);
     private static final Typeface MONO = Typeface.MONOSPACE, MONO_B = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD);
 
     private static final Set<Typeface> exempt = Collections.newSetFromMap(new IdentityHashMap<Typeface, Boolean>());
     private static final Set<Typeface> ours = Collections.newSetFromMap(new IdentityHashMap<Typeface, Boolean>());
-    static { ours.add(REGULAR); ours.add(MEDIUM); ours.add(LIGHT); ours.add(ITALIC); ours.add(MEDIUM_ITALIC); }
+    static {
+        ours.add(REGULAR); ours.add(MEDIUM); ours.add(LIGHT); ours.add(ITALIC);
+        ours.add(MEDIUM_ITALIC); ours.add(SERIF_HEADING); ours.add(SERIF_ITALIC);
+    }
 
     /** Typefaces that keep their own look (the gold script wordmark). */
     static void exempt(Typeface... tfs) { for (Typeface t : tfs) if (t != null) exempt.add(t); }
@@ -41,11 +44,10 @@ final class SourceStyle {
         int style = tf == null ? Typeface.NORMAL : tf.getStyle();
         boolean bold = (style & Typeface.BOLD) != 0, italic = (style & Typeface.ITALIC) != 0;
         Typeface nt;
-        if (italic) nt = bold ? MEDIUM_ITALIC : ITALIC;
-        else {
-            String fam = StyleTokens.familyFor(bold, sp);
-            nt = StyleTokens.FONT_MEDIUM.equals(fam) ? MEDIUM : StyleTokens.FONT_LIGHT.equals(fam) ? LIGHT : REGULAR;
-        }
+        String fam = StyleTokens.familyFor(bold, sp);
+        if (StyleTokens.FONT_EDITORIAL_SERIF.equals(fam)) nt = italic ? SERIF_ITALIC : SERIF_HEADING;
+        else if (italic) nt = bold ? MEDIUM_ITALIC : ITALIC;
+        else nt = StyleTokens.FONT_MEDIUM.equals(fam) ? MEDIUM : StyleTokens.FONT_LIGHT.equals(fam) ? LIGHT : REGULAR;
         t.setTypeface(nt);
         if (t.getLetterSpacing() == 0f) t.setLetterSpacing(StyleTokens.letterSpacingFor(sp));
         t.getPaint().setSubpixelText(true);

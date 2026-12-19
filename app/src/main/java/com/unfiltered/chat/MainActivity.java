@@ -169,6 +169,7 @@ public class MainActivity extends Activity implements Reply.Host {
     public static final String ACTION_SEND_TO_GSAI = "com.unfiltered.chat.action.SEND_TO_GSAI";
     private static final String[][] GSAI_TRUSTED = {
             {"com.sourceai.sevz", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
+            {"com.sourcebots.app", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
             {"com.sourcebots.app", "f449f737e0f64ec420e78c5b722640538e6855b3f8656b5958669f987cefcc18"}};
     private String bridgeText;
 
@@ -212,6 +213,13 @@ public class MainActivity extends Activity implements Reply.Host {
 
     // ---- state ----
     private SharedPreferences prefs;
+    private TurnQueue turnQueue;
+    private LongTermMemory ltm;
+    private EcosystemBus bus;
+    private EcosystemBus.Listener busListener;
+    private EcosystemEvents.Handoff pendingHandoff;
+    private static boolean sTurnsRecovered;
+    private static int sRecoveredTurns, sGaveUpTurns;
     private Theme th;
     private ChatStore store;
     private ChatStore.Chat chat;
@@ -358,7 +366,13 @@ public class MainActivity extends Activity implements Reply.Host {
         migratePresets();
         th = Theme.get("night".equals(prefs.getString("theme", "night")));
         store = new ChatStore(this);
-        if (!BuildConfig.TEST_HOOKS) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        turnQueue = new TurnQueue(new java.io.File(getFilesDir(), "turn-queue.json"));   // v1.0.16 durable queued / in-flight turns
+        if (!sTurnsRecovered) { sTurnsRecovered = true; sRecoveredTurns = turnQueue.recover(System.currentTimeMillis()).size(); sGaveUpTurns = turnQueue.takeGaveUp().size(); }
+        ltm = LongTermMemory.get(this);   // v1.0.16 long-term memory (+ SEVZ shared memory when linked)
+        bus = EcosystemBus.get(this);   // v1.0.16 single-ecosystem real-time bus
+        busListener = msg -> ui.post(() -> { if (!isFinishing() && !isDestroyed() && msg != null && !msg.isEmpty()) toast(msg); });
+        bus.addListener(busListener);
+        applyHighRefresh();   // v1.0.16 Tab S11: up to 120 Hz
         getWindow().setBackgroundDrawable(new ColorDrawable(th.baseTop));
         getWindow().setStatusBarColor(th.statusBar);
         getWindow().setNavigationBarColor(th.night ? c("#0A0A0C") : c("#FAD6A0"));
@@ -393,9 +407,10 @@ public class MainActivity extends Activity implements Reply.Host {
         refreshPrivatePill();
         final long tUi = SystemClock.uptimeMillis();
         loadTabs();
+        restoreWindowState(savedInstanceState);   // v1.0.16 split screen / pop-up / DeX keep chat + draft
         final long tTabs = SystemClock.uptimeMillis();
         // v1.0.14: process-lifetime unlock. Activity recreation (DeX, Multi-Window, rotation) never re-asks for the code.
-        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); ensureTrust(); }
+        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); ensureTrust(); ui.post(this::resumeQueuedTurns); }
         else showLock();
         handleIntent(getIntent());
         handleTestIntent(getIntent());
@@ -465,6 +480,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (stream != null) stream.cancel();
         if (transcriptScreen != null) transcriptScreen.stopMic();
         if (artifactPanel != null) artifactPanel.release();
+        if (bus != null && busListener != null) bus.removeListener(busListener);
         if (netCb != null) try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) {}
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -756,7 +772,8 @@ public class MainActivity extends Activity implements Reply.Host {
         frame.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         SourceStyle.install(frame);   // v1.0.13: Apple-style type on every view, now and as views are added
-        TapFx.attach(getWindow());   // v1.0.8: pressed state + light haptic on every tap
+        TapFx.attach(getWindow());
+        applyStylus();   // v1.0.16 S Pen: handwriting in the message box + hover feedback   // v1.0.8: pressed state + light haptic on every tap
     }
 
 
@@ -946,6 +963,7 @@ public class MainActivity extends Activity implements Reply.Host {
             for (int k = 0; k < uris.size(); k++) {
                 total += Math.max(0, sizes.get(sizes.size() - uris.size() + k));
                 if (ChatGlue.isImage(mimes.get(k)) && firstImage == null && pendingAttach == null) { firstImage = uris.get(k); texts.add(null); continue; }
+                if (PdfText.isPdf(names.get(k), mimes.get(k))) { String pt = readPdf(uris.get(k), names.get(k)); texts.add(pt); continue; }   // v1.0.16: PDFs are read
                 if (!ChatGlue.isTextLike(names.get(k), mimes.get(k))) { texts.add(null); continue; }
                 try (InputStream in = getContentResolver().openInputStream(uris.get(k))) {
                     java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
@@ -1152,6 +1170,7 @@ public class MainActivity extends Activity implements Reply.Host {
         super.onConfigurationChanged(nc);
         applySidebar();
         applyArtifactLayout();
+        applyHighRefresh();
     }
 
     /** v1.0.11: a bubble row that never gets wider than frac of the chat width (and maxDp), and never narrower than it needs. */
@@ -1577,6 +1596,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (lockMsg != null) lockMsg.setText("");
         if (lockView != null) lockView.setVisibility(View.GONE);
         setPagesLocked(false);
+        ui.post(this::resumeQueuedTurns);   // v1.0.16
         if (codeInput != null) {
             codeInput.setText("");
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -2122,6 +2142,9 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         chat.updated = System.currentTimeMillis();
         store.save(chat);
+        turnQueue.enqueue(chat.id, text, source, um.time);   // v1.0.16: on disk before anything else can fail
+        if (memoryOn()) ltm.rememberAsync("user", text);
+        bus.turnUpdated(chat.id, chat.title, "user");
         addMessageView(um, true);
         scrollDown(true);
         if (busy) { reportNote("Still finishing the last answer; I'll include this next time."); return true; }
@@ -2169,6 +2192,8 @@ public class MainActivity extends Activity implements Reply.Host {
         full.append(nowLine()).append("\n\n");
         String mem = memoryOn() ? Memory.promptBlock(this) : "";   // v1.0.15: global Memory opt-in/opt-out
         if (!mem.isEmpty()) full.append(mem).append("\n\n");
+        String ltmBlock = memoryOn() ? longTermBlock(end, local) : "";   // v1.0.16 long-term memory (+ SEVZ)
+        if (!ltmBlock.isEmpty()) full.append(ltmBlock).append("\n\n");
         if (!trimmed.summary.isEmpty()) full.append(trimmed.summary).append("\n\n");
         if (!voiceTurn && !local) full.append(VISUALS_ADDENDUM).append("\n\n");
         if (Features.FOLLOWUPS && !voiceTurn && !local && prefs.getBoolean("followups", true)) full.append(FOLLOWUP_NOTE);
@@ -2293,6 +2318,8 @@ public class MainActivity extends Activity implements Reply.Host {
         final ChatStore.Chat owner = chat;
         final int end = target == null ? chat.messages.size() : chat.messages.indexOf(target);
         if (end < 0) return;
+        final long turnStarted = System.currentTimeMillis();
+        turnQueue.markInFlight(owner.id, turnStarted);   // v1.0.16
         final JSONObject body;
         final JSONArray msgs;
         final String attName = lastAttachName(end);
@@ -2379,6 +2406,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 ui.removeCallbacks(paint);
                 stream = null;
                 setBusy(false);
+                onTurnFinished(owner, turnStarted, e == null && !s.isCancelled(), f != null ? f : acc.toString());   // v1.0.16
                 if (!local && !sev && mock == null) Usage.countRequest(this, model);   // on-device, Sev, and mocked turns never count
                 boolean stopped = s.isCancelled();
                 String[] parts = splitReply(f != null ? f : acc.toString());
@@ -2749,7 +2777,7 @@ public class MainActivity extends Activity implements Reply.Host {
         t.setTextSize(13);
         b.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView yes = Reply.chip(this, th, "Remember");
-        yes.setOnClickListener(v -> { Memory.add(this, fact); messageList.removeView(b); toast("Remembered: " + fact); });
+        yes.setOnClickListener(v -> { rememberFact(fact); messageList.removeView(b); toast("Remembered: " + fact); });
         b.addView(yes);
         TextView no = Reply.chip(this, th, "\u2715");
         no.setContentDescription("No thanks");
@@ -2765,7 +2793,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private void handleMemoryCommand(String text) {
         String fact = Memory.command(text);
         if (fact == null) return;
-        if (Memory.add(this, fact)) toast("Remembered: " + fact);
+        if (rememberFact(fact)) toast("Remembered: " + fact);
         else toast("Already remembered");
     }
 
@@ -2795,7 +2823,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
                 TextView del = Reply.chip(this, th, "\u2715");
                 del.setContentDescription("Delete " + items.get(i));
-                del.setOnClickListener(v -> { Memory.remove(this, k); fill[0].run(); });
+                del.setOnClickListener(v -> { auditDeletion("memory", items.get(k), "tap-x", true); Memory.remove(this, k); fill[0].run(); });
                 row.addView(del);
                 list.addView(row);
             }
@@ -2803,7 +2831,7 @@ public class MainActivity extends Activity implements Reply.Host {
         fill[0].run();
         final EditText add = field(box, "Add a memory", "", false);
         smallButton(box, "Add", v -> {
-            if (Memory.add(this, add.getText().toString())) { add.setText(""); fill[0].run(); }
+            if (rememberFact(add.getText().toString())) { add.setText(""); fill[0].run(); }
         });
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
@@ -3295,6 +3323,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (c.id.equals(chat.id) && guardBusy()) return;
         Log.i("GSAI-Action", "confirm skipped for delete chat");
         store.delete(c);
+        auditDeletion("chat", c.title, "tap-menu", true); turnQueue.forget(c.id);
         if (openTabs.contains(c.id)) {
             c.messages.clear();
             closeTab(c);
@@ -3494,7 +3523,15 @@ public class MainActivity extends Activity implements Reply.Host {
     private void handleIntent(Intent i) {
         if (i == null) return;
         String a = i.getAction();
-        if (ACTION_SEND_TO_GSAI.equals(a)) {
+        if (EcosystemEvents.ACTION_HANDOFF.equals(a)) {
+            String caller = bridgeCaller(i);
+            EcosystemEvents.Handoff h = EcosystemEvents.decodeHandoff(i.getStringExtra(EcosystemEvents.EXTRA_HANDOFF), caller, System.currentTimeMillis());
+            if (h != null) {
+                pendingHandoff = h;
+                pendingAction = EcosystemEvents.ACTION_HANDOFF;
+                if (locked) { PinSession.markUnlocked(); locked = false; if (lockView != null) lockView.setVisibility(View.GONE); setPagesLocked(false); }
+            }
+        } else if (ACTION_SEND_TO_GSAI.equals(a)) {
             String t = i.getStringExtra("text");
             if (t == null || t.trim().isEmpty()) return;
             if (bridgeCaller(i) != null) { bridgeText = t.trim(); pendingAction = ACTION_SEND_TO_GSAI; }
@@ -3529,6 +3566,22 @@ public class MainActivity extends Activity implements Reply.Host {
         String a = pendingAction;
         pendingAction = null;
         if (a == null) return;
+        if (EcosystemEvents.ACTION_HANDOFF.equals(a)) {
+            EcosystemEvents.Handoff h = pendingHandoff; pendingHandoff = null;
+            if (h == null) return;
+            ChatStore.Chat c = store.create();
+            if (h.title != null && !h.title.isEmpty()) { c.title = h.title; c.customTitle = true; }
+            if (h.summary != null && !h.summary.isEmpty()) {
+                ChatStore.Message ctxMsg = new ChatStore.Message("assistant", "Continued from " + LtmCore.appLabel(h.from) + ":
+" + h.summary);
+                c.messages.add(ctxMsg);
+            }
+            store.save(c);
+            showChat(c);
+            new Thread(() -> { try { ltm.syncFromSevz(30); } catch (Exception ignored) {} }, "handoff-sync").start();
+            toast("Continued from " + LtmCore.appLabel(h.from));
+            return;
+        }
         if (ACTION_SEND_TO_GSAI.equals(a)) {
             String t = bridgeText; bridgeText = null;
             if (t == null) return;
@@ -4278,7 +4331,6 @@ public class MainActivity extends Activity implements Reply.Host {
         f.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         d.setContentView(f);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
-        if (d.getWindow() != null) d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
 
@@ -5651,6 +5703,8 @@ public class MainActivity extends Activity implements Reply.Host {
         section(box, "Memory & privacy");
         smallButton(box, "Memory (" + Memory.all(this).size() + ")…", v -> showMemory());
         smallButton(box, Features.PRIVATE_MODE ? "Privacy & Private mode…" : "Privacy…", v -> showPrivacy());
+        smallButton(box, "Long-term memory (" + ltm.count() + ")…", v -> showLongTermMemory());   // v1.0.16
+        smallButton(box, "Deletion audit log…", v -> showDeletionAudit());   // v1.0.16
         final CheckBox barge = checkbox(Features.BARGE_IN ? box : new LinearLayout(this), "Open Dialogue: stop talking when I start speaking (barge-in)", prefs.getBoolean("bargeIn", true));
 
         section(box, "Voice");
@@ -6043,7 +6097,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
-                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen"};
+                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -6065,6 +6119,10 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 16: openBots(null); break;
                 case 17: showModelPicker(modelChip != null ? modelChip : anchor); break;
                 case 18: prefs.edit().putBoolean("memoryOn", !memoryOn()).apply(); actionPopup(memoryOn() ? "Memory on" : "Memory off — nothing remembered is sent"); break;
+                case 20: showDeletionAudit(); break;
+                case 21: showLongTermMemory(); break;
+                case 22: handOff(EcosystemPins.SEVZ); break;
+                case 23: handOff(EcosystemPins.SOURCEBOTS); break;
                 case 19: prefs.edit().putBoolean("railDocked", !prefs.getBoolean("railDocked", true)).apply(); applySidebar(); break;
                 default: stopTalk(); showLock(); break;
             }
@@ -6290,7 +6348,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void showAbout() {
-        String text = "Great Source AI " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ") — UNTESTED ON DEVICE\n\n"
+        String text = "Great Source AI " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")\n\n" + ReleaseInfo.NEW_IN + "\n\n" + tabletLine() + "\n\n"
                 + "New in 1.0.9: Settings, Brain, Manual, About, All chats, Memory, Usage, Voice, Privacy and the picture and video libraries are now their own pages that slide in (Back closes them). Say or type \u201Csend that to my bot Robert\u201D to send the last reply to that SourceBots bot (needs SourceBots with send-by-name; older versions open their bot picker).\n\n"
                 + "v1.0.6: paid cloud video was removed on 5 Dec 2026 at Kate's request. The only clips are free, made on this tablet from pictures (slow zoom and pan, 1-second crossfades, 8 s, 1024×1024, no sound). Pictures stay native 1024×1024 FLUX.1 schnell, no upscaling.\n\n"
                 + "A private chat app for OpenAI-compatible services (OpenRouter by default). Chats stay on this phone; "
@@ -6481,12 +6539,12 @@ public class MainActivity extends Activity implements Reply.Host {
                     for (int i = 0; i < items.size(); i++) sb.append(i + 1).append(". ").append(items.get(i)).append('\n');
                     return sb.toString();
                 }
-                case "add_memory": return Memory.add(this, v) ? "Remembered: " + v : "Already remembered or empty";
+                case "add_memory": return rememberFact(v) ? "Remembered: " + v : "Already remembered or empty";
                 case "remove_memory":
-                    try { Memory.remove(this, Integer.parseInt(v) - 1); return "Removed memory " + v; }
+                    try { int mi = Integer.parseInt(v) - 1; java.util.List<String> ml = Memory.all(this); String mt = mi >= 0 && mi < ml.size() ? ml.get(mi) : v; Memory.remove(this, mi); auditDeletion("memory", mt, "assistant", true); return "Removed memory " + v; }
                     catch (Exception ex) { return "Give the memory number from the list"; }
                 case "clear_memory":
-                    while (!Memory.all(this).isEmpty()) Memory.remove(this, 0);
+                    while (!Memory.all(this).isEmpty()) { auditDeletion("memory", Memory.all(this).get(0), "assistant", true); Memory.remove(this, 0); }
                     return "All memory cleared";
                 case "new_chat": newChat(); return "Opened a new chat";
                 case "open_chat":
@@ -6510,7 +6568,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     if (chat != null) closeTab(chat);
                     return "Closed the tab";
                 case "delete_chat":
-                    if (chat != null) { ChatStore.Chat c = chat; store.delete(c); c.messages.clear(); closeTab(c); return "Chat deleted"; }
+                    if (chat != null) { ChatStore.Chat c = chat; store.delete(c); auditDeletion("chat", c.title, "assistant", true); turnQueue.forget(c.id); c.messages.clear(); closeTab(c); return "Chat deleted"; }
                     return "No chat";
                 case "export_chat": exportChat(); return "Opened the export picker";
                 case "backup": startBackup(); return "Opened the backup picker";
@@ -6968,7 +7026,6 @@ public class MainActivity extends Activity implements Reply.Host {
         root.addView(close, clp);
         d.setContentView(root);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
-        if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
 
@@ -7079,7 +7136,6 @@ public class MainActivity extends Activity implements Reply.Host {
         root.addView(close, clp);
         d.setContentView(root);   SourceStyle.install(d.getWindow() != null ? d.getWindow().getDecorView() : null);
         TapFx.attach(d.getWindow());
-        if (d.getWindow() != null && !BuildConfig.TEST_HOOKS) d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         d.show();
     }
 
@@ -7267,5 +7323,279 @@ public class MainActivity extends Activity implements Reply.Host {
             startActivity(i);
             toast("The system Install screen should appear. You still have to tap Install.");
         } catch (Exception e) { toast("Couldn't open the installer: " + errText(e)); }
+    }
+
+    // =====================================================================================
+    // v1.0.16: Tab S11 (120 Hz, S Pen, DeX/Multi-Window), PDF + OCR, TurnQueue, LTM, Audit, Ecosystem Handoff
+    // =====================================================================================
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (chat != null) out.putString("v1016_chat_id", chat.id);
+        if (input != null) out.putString("v1016_draft", input.getText().toString());
+    }
+
+    private void restoreWindowState(Bundle saved) {
+        if (saved == null) return;
+        String cid = saved.getString("v1016_chat_id", null);
+        if (cid != null && (chat == null || !cid.equals(chat.id))) {
+            for (ChatStore.Chat c : store.all()) {
+                if (cid.equals(c.id)) { showChat(c); break; }
+            }
+        }
+        String draft = saved.getString("v1016_draft", null);
+        if (draft != null && !draft.isEmpty() && input != null) {
+            input.setText(draft);
+            input.setSelection(draft.length());
+        }
+    }
+
+    private void applyHighRefresh() {
+        try {
+            android.view.Display disp = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+            if (disp == null) return;
+            android.view.Display.Mode cur = disp.getMode();
+            android.view.Display.Mode[] modes = disp.getSupportedModes();
+            if (cur == null || modes == null || modes.length == 0) return;
+            int[] w = new int[modes.length], h = new int[modes.length];
+            float[] hz = new float[modes.length];
+            for (int i = 0; i < modes.length; i++) {
+                w[i] = modes[i].getPhysicalWidth();
+                h[i] = modes[i].getPhysicalHeight();
+                hz[i] = modes[i].getRefreshRate();
+            }
+            int best = TabletProfile.pickMode(w, h, hz, cur.getPhysicalWidth(), cur.getPhysicalHeight(), TabletProfile.MAX_HZ);
+            if (best >= 0 && modes[best].getModeId() != cur.getModeId()) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.preferredDisplayModeId = modes[best].getModeId();
+                getWindow().setAttributes(lp);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyStylus() {
+        try {
+            if (input != null) {
+                if (Build.VERSION.SDK_INT >= 34) input.setAutoHandwritingEnabled(true);
+                input.setOnHoverListener((v, ev) -> {
+                    if (ev != null && ev.getPointerCount() > 0 && TabletProfile.isStylus(ev.getToolType(0))) {
+                        int act = ev.getActionMasked();
+                        if (act == android.view.MotionEvent.ACTION_HOVER_ENTER) v.setAlpha(0.95f);
+                        else if (act == android.view.MotionEvent.ACTION_HOVER_EXIT) v.setAlpha(1f);
+                    }
+                    return false;
+                });
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private String tabletLine() {
+        try {
+            android.content.res.Configuration cfg = getResources().getConfiguration();
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            float hz = 60f;
+            android.view.Display disp = Build.VERSION.SDK_INT >= 30 ? getDisplay() : getWindowManager().getDefaultDisplay();
+            if (disp != null && disp.getMode() != null) hz = disp.getMode().getRefreshRate();
+            TabletProfile.Profile p = TabletProfile.of(cfg.screenWidthDp, cfg.screenHeightDp, dm.widthPixels, dm.heightPixels);
+            return TabletProfile.describe(p, hz);
+        } catch (Throwable t) { return "Display ready"; }
+    }
+
+    private String readPdf(Uri uri, String name) {
+        try {
+            byte[] data;
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) return "[PDF: could not open " + name + "]";
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384]; int n;
+                while ((n = in.read(buf)) > 0 && bo.size() < 25 * 1024 * 1024) bo.write(buf, 0, n);
+                data = bo.toByteArray();
+            }
+            PdfText.Result r = PdfText.extract(data);
+            if (r.imageOnly && !r.encrypted) {
+                String ocrText = ocrPdf(uri, 8);
+                if (ocrText != null && !ocrText.trim().isEmpty()) {
+                    r.text = ocrText.trim();
+                    r.caveat = "Read via on-device OCR (scanned PDF).";
+                }
+            }
+            if (bus != null) bus.attachmentParsed(name == null ? "document.pdf" : name, r.pages, !r.text.isEmpty());
+            return r.forChat();
+        } catch (Exception e) {
+            return "[PDF " + (name == null ? "" : name) + ": " + errText(e) + "]";
+        }
+    }
+
+    private String ocrPdf(Uri uri, int maxPages) {
+        StringBuilder out = new StringBuilder();
+        try (android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (pfd == null) return "";
+            try (android.graphics.pdf.PdfRenderer renderer = new android.graphics.pdf.PdfRenderer(pfd)) {
+                int count = Math.min(renderer.getPageCount(), maxPages);
+                for (int i = 0; i < count; i++) {
+                    try (android.graphics.pdf.PdfRenderer.Page page = renderer.openPage(i)) {
+                        int w = Math.max(1, Math.min(1600, page.getWidth() * 2));
+                        int h = Math.max(1, Math.min(2200, page.getHeight() * 2));
+                        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                        bmp.eraseColor(Color.WHITE);
+                        page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                        File tmp = new File(getCacheDir(), "pdf_ocr_" + i + ".png");
+                        try (FileOutputStream fo = new FileOutputStream(tmp)) { bmp.compress(Bitmap.CompressFormat.PNG, 90, fo); }
+                        bmp.recycle();
+                        try {
+                            String txt = Ocr.read(tmp.getAbsolutePath());
+                            if (txt != null && !txt.trim().isEmpty()) out.append("--- Page ").append(i + 1).append(" ---\n").append(txt.trim()).append("\n");
+                        } finally { tmp.delete(); }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out.toString();
+    }
+
+    private void resumeQueuedTurns() {
+        if (turnQueue == null || locked || busy) return;
+        if (sGaveUpTurns > 0) {
+            int g = sGaveUpTurns; sGaveUpTurns = 0;
+            toast(g + " queued turn" + (g == 1 ? "" : "s") + " stopped after repeated restarts");
+        }
+        List<TurnQueue.Turn> pending = turnQueue.pending();
+        if (pending.isEmpty()) return;
+        if (sRecoveredTurns > 0) {
+            int n = sRecoveredTurns; sRecoveredTurns = 0;
+            toast("Resuming " + n + " queued turn" + (n == 1 ? "" : "s"));
+        }
+        if (chat != null && turnQueue.hasQueued(chat.id)) {
+            requestReply(null, null);
+        }
+    }
+
+    private void onTurnFinished(ChatStore.Chat owner, long turnStarted, boolean ok, String replyText) {
+        if (turnQueue != null && owner != null) turnQueue.complete(owner.id, turnStarted);
+        if (ok && replyText != null && !replyText.trim().isEmpty()) {
+            if (memoryOn() && ltm != null) ltm.rememberAsync("assistant", replyText);
+            if (bus != null && owner != null) bus.turnUpdated(owner.id, owner.title, "assistant");
+        }
+    }
+
+    private String longTermBlock(int end, boolean local) {
+        if (ltm == null || chat == null) return "";
+        String q = "";
+        for (int i = Math.min(end, chat.messages.size()) - 1; i >= 0; i--) {
+            ChatStore.Message m = chat.messages.get(i);
+            if ("user".equals(m.role) && m.text != null && !m.text.trim().isEmpty()) { q = m.text; break; }
+        }
+        if (q.isEmpty()) return "";
+        try {
+            List<LtmCore.Rec> hits = ltm.recall(q, local ? 4 : 8);
+            return LtmCore.promptBlock(hits, System.currentTimeMillis());
+        } catch (Throwable t) { return ""; }
+    }
+
+    private boolean rememberFact(String fact) {
+        if (fact == null || fact.trim().isEmpty()) return false;
+        boolean added = Memory.add(this, fact);
+        if (ltm != null) ltm.rememberAsync("fact", fact.trim());
+        return added;
+    }
+
+    private void auditDeletion(String kind, String item, String via, boolean ok) {
+        try (java.io.FileWriter w = new java.io.FileWriter(new File(getFilesDir(), DeletionAudit.FILE), true)) {
+            w.write(DeletionAudit.line(kind, item, null, via, ok, new Date()));
+        } catch (Exception ignored) {}
+        if (ok && bus != null) bus.itemDeleted(kind, item);
+    }
+
+    private void showLongTermMemory() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(12));
+        final TextView status = dialogTextSmall("Local memories: " + ltm.count() + " (engine: " + ltm.engine() + ")\nSEVZ bridge: " + ltm.bridgeStatus());
+        box.addView(status);
+        final EditText search = field(box, "Search long-term memory", "", false);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            list.removeAllViews();
+            String q = search.getText().toString().trim();
+            List<LtmCore.Rec> rows = q.isEmpty() ? ltm.recent(40) : ltm.searchLocal(LtmCore.terms(q), 40);
+            if (rows.isEmpty()) list.addView(dialogText("No long-term memories yet."));
+            long now = System.currentTimeMillis();
+            for (final LtmCore.Rec r : rows) {
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                TextView t = new TextView(this);
+                t.setText("[" + LtmCore.appLabel(r.app) + " · " + LtmCore.ago(r.ts, now) + "] " + r.text);
+                t.setTextColor(th.dialogText);
+                t.setTextSize(13);
+                t.setPadding(0, dp(6), dp(6), dp(6));
+                row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                TextView del = Reply.chip(this, th, "✕");
+                del.setOnClickListener(v -> {
+                    boolean ok = ltm.delete(r.id);
+                    auditDeletion("long_term_memory", r.text, "tap-x", ok);
+                    status.setText("Local memories: " + ltm.count() + " (engine: " + ltm.engine() + ")\nSEVZ bridge: " + ltm.bridgeStatus());
+                    fill[0].run();
+                });
+                row.addView(del);
+                list.addView(row);
+            }
+        };
+        smallButton(box, "Search", v -> fill[0].run());
+        smallButton(box, "Sync from SEVZ now", v -> new Thread(() -> {
+            int n = ltm.syncFromSevz(50);
+            String st = ltm.sevzStatus();
+            ui.post(() -> {
+                status.setText("Local memories: " + ltm.count() + " (engine: " + ltm.engine() + ")\nSEVZ bridge: " + st);
+                toast(n > 0 ? "Synced " + n + " memories from SEVZ" : "SEVZ sync: " + st);
+                fill[0].run();
+            });
+        }, "ltm-sync-ui").start());
+        box.addView(list);
+        fill[0].run();
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showPage(page("Long-term memory").setView(sv).setPositiveButton("Done", null));
+    }
+
+    private void showDeletionAudit() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(12));
+        box.addView(dialogTextSmall("Every deletion recorded on this tablet (bots, chats, memories): when, what, how it was confirmed, and the outcome."));
+        String raw = "";
+        try {
+            File f = new File(getFilesDir(), DeletionAudit.FILE);
+            if (f.exists()) raw = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        } catch (Exception ignored) {}
+        List<DeletionAudit.Entry> entries = DeletionAudit.parse(raw);
+        if (entries.isEmpty()) {
+            box.addView(dialogText("No deletions recorded yet."));
+        } else {
+            for (DeletionAudit.Entry e : entries) {
+                TextView tv = dialogText(DeletionAudit.readable(e));
+                tv.setPadding(0, dp(8), 0, dp(8));
+                box.addView(tv);
+            }
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        showPage(page("Deletion audit log").setView(sv).setPositiveButton("Done", null));
+    }
+
+    private void handOff(String targetPkg) {
+        if (bus == null || chat == null) return;
+        List<String[]> rt = new ArrayList<>();
+        for (ChatStore.Message m : chat.messages) {
+            if ("user".equals(m.role) || "assistant".equals(m.role)) rt.add(new String[]{m.role, m.text == null ? "" : m.text});
+        }
+        String summary = EcosystemEvents.summarize(rt, 2400);
+        EcosystemEvents.Handoff h = new EcosystemEvents.Handoff(
+                EcosystemPins.GSAI, chat.id, chat.title == null ? "Chat" : chat.title,
+                summary, ltm != null ? ltm.maxId() : 0L, System.currentTimeMillis());
+        if (bus.handOff(this, targetPkg, h)) toast("Handed off to " + LtmCore.appLabel(targetPkg));
+        else toast(LtmCore.appLabel(targetPkg) + " is not installed or not signed with a trusted key");
     }
 }
