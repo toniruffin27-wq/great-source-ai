@@ -73,8 +73,6 @@ public final class NetPolicy {
             String h = host(p.getString(k, ""));
             if (!h.isEmpty() && !l.contains(h)) l.add(h + " (your " + k + ")");
         }
-        if (hasKey(p, "elevenKey")) l.add("api.elevenlabs.io (ElevenLabs key set)");
-        if (hasKey(p, "gcloudKey")) l.add("texttospeech.googleapis.com (Google Cloud key set)");
         if (hasCf(p)) l.add("api.cloudflare.com (FLUX schnell pictures)");
         l.add(FreePictures.HOST + " (free no-key pictures, safe filter on)");
         if (p.getBoolean("allowWebImages", true)) l.add("any https image host + commons.wikimedia.org (web pictures turned on)");
@@ -109,8 +107,6 @@ public final class NetPolicy {
         if (h.equals(SourceCloudBridge.BRIDGE_HOST)) return null;   // v1.0.19
         if (h.equals(SourceCloudBridge.ONEAI_HOST)) return hasKey(p, SourceCloudBridge.ONEAI_PREF) ? null : "no One AI API Key";
         for (String k : new String[]{"baseUrl", "imageBaseUrl"}) if (h.equals(host(p.getString(k, "")))) return null;
-        if (h.equals("api.elevenlabs.io")) return hasKey(p, "elevenKey") ? null : "no ElevenLabs key";
-        if (h.equals("texttospeech.googleapis.com")) return hasKey(p, "gcloudKey") ? null : "no Google Cloud key";
         if ("flux".equals(purpose)) {
             if (privateMode()) return "Private mode";
             if (h.equals("api.cloudflare.com")) return hasCf(p) ? null : "no Cloudflare FLUX credentials";

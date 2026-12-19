@@ -9,7 +9,7 @@ final class Features {
     static final boolean PRIVATE_MODE = true;     // Private mode (was coupled to LOCAL in v4.6)
     static final boolean BARGE_IN = true; 
     static final boolean TWINKLE = true; 
-    static final boolean VOICES = true;           // Google voices list + Google Cloud voices
+    static final boolean VOICES = true;           // v1.0.20: Studio Cloud Voice picker (Eve, Ara, Rex, Sal, Leo, Una)
     static final boolean FOLLOWUPS = true; 
     static final boolean THOUGHTS_RELOAD = false; // v4.7 hotfix line in addMessageView
     // v1.0.11: pictures only from free sources (Cloudflare FLUX free tier with Kate's keys, else the free no-key service); never the paid image model

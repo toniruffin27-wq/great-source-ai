@@ -38,9 +38,6 @@ import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.UtteranceProgressListener;
-import android.speech.tts.Voice;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -145,9 +142,6 @@ public class MainActivity extends Activity implements Reply.Host {
             + "Use these sparingly.";
     static final String DEFAULT_IMAGE_BASE_URL = "https://openrouter.ai/api/v1";
     static final String DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-lite-image";
-    static final String DEFAULT_CLOUD_TTS_MODEL = "fish-audio/s2.1-pro-free:free";
-    static final String DEFAULT_CLOUD_TTS_INSTRUCTIONS =
-            "Speak in a warm, modern African-American voice with a slight Southern accent; natural, relaxed and friendly.";
     static final String LONGER = "Answer again with more detail and depth.";
     static final String SHORTER = "Answer again much more briefly.";
     static final String REGENERATE_NOTE = "Answer the same question again with a fresh, different response.";   // v1.0.15
@@ -205,11 +199,6 @@ public class MainActivity extends Activity implements Reply.Host {
         byte[] d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray());
         StringBuilder b = new StringBuilder(); for (byte x : d) b.append(String.format(java.util.Locale.US, "%02x", x)); return b.toString();
     }
-    static final String GOOGLE_TTS = "com.google.android.tts";
-    static final float DEFAULT_TTS_RATE = 0.95f, DEFAULT_TTS_PITCH = 0.98f;
-    static final String ELEVEN_MODEL = "eleven_flash_v2_5";
-    /** Voice used when an ElevenLabs key is set but no voice ID: the sample voice from ElevenLabs' API docs. */
-    static final String ELEVEN_FALLBACK_VOICE = "JBFqnCBsd6RMkjVDRZzb";
     /** v4.4 hint, no longer used (v4.5 voice turns use VOICE_NOTE so replies match typed chat). */
     static final String SPOKEN_HINT = "(This is a live spoken conversation: reply naturally and conversationally, usually in a few sentences, "
             + "with no tables, charts, code blocks or markdown.)";
@@ -236,13 +225,6 @@ public class MainActivity extends Activity implements Reply.Host {
     private Typeface script, serifSC;
     private static Typeface sScript, sSerifSC;
 
-    private void initTts(String eng) {
-        final long t0 = SystemClock.uptimeMillis();
-        TextToSpeech.OnInitListener onTts = status -> { ttsReady = (status == TextToSpeech.SUCCESS); if (ttsReady) applyVoice(); };
-        try { tts = eng == null ? new TextToSpeech(this, onTts) : new TextToSpeech(this, onTts, eng); }
-        catch (Exception e) { ttsEngineInUse = null; try { tts = new TextToSpeech(this, onTts); } catch (Exception e2) { tts = null; } }
-        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "perf ttsInit=" + (SystemClock.uptimeMillis() - t0) + " (after first frame)");
-    }
     private final Handler ui = new Handler(Looper.getMainLooper());
     private float dens;
 
@@ -262,10 +244,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private Net.Stream stream;
     private String pendingAction;
 
-    private TextToSpeech tts;
-    private boolean ttsReady = false;
     private MediaPlayer player;
-    private boolean cloudVoiceApproved = false;
 
     private SpeechRecognizer recognizer;
     private boolean talkActive = false;
@@ -289,7 +268,6 @@ public class MainActivity extends Activity implements Reply.Host {
     private boolean dialogueActive = false;
     private ChatStore.Chat dialogueChat;
     private FrameLayout frame;
-    private String ttsEngineInUse;
 
     private ConnectivityManager.NetworkCallback netCb;
     private volatile boolean online = true;
@@ -402,11 +380,6 @@ public class MainActivity extends Activity implements Reply.Host {
         final long tFonts = SystemClock.uptimeMillis();
         Listener.restoreLeftover(this, prefs);
         listener = new Listener(this, ui, prefs, listenCb);
-        // Prefer Google's engine (most natural voices) unless the user already picked a voice on another engine.
-        String eng = prefs.getString("ttsEngine", null);
-        if (eng == null && prefs.getString("ttsVoice", "").isEmpty()) eng = GOOGLE_TTS;
-        ttsEngineInUse = eng;
-        final String ttsEng = eng;   // v4.8: the voice engine binds after the first frame, not before it
 
         final long tTts = SystemClock.uptimeMillis();
         buildUi();
@@ -426,7 +399,6 @@ public class MainActivity extends Activity implements Reply.Host {
         root.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 root.getViewTreeObserver().removeOnPreDrawListener(this);
-                ui.post(() -> { if (!isFinishing() && !isDestroyed() && tts == null) initTts(ttsEng); });
                 return true;
             }
         });
@@ -478,8 +450,6 @@ public class MainActivity extends Activity implements Reply.Host {
     @Override
     protected void onDestroy() {
         stopMuiService();
-        if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
-        if (neural != null) { neural.release(); neural = null; }
         if (recognizer != null) { recognizer.destroy(); recognizer = null; }
         if (listener != null) { listener.release(); listener = null; }
         if (player != null) { player.release(); player = null; }
@@ -526,11 +496,6 @@ public class MainActivity extends Activity implements Reply.Host {
             String m0 = prefs.getString("model", "");
             if (!LocalLlm.isLocal(m0) && !SevBrain.isSevModel(m0)) ed.putString("model", SourceCloudBridge.migrateChoice(m0));
             ed.putInt("bridgeModelsVersion", 1);
-        }
-        if (prefs.getInt("voiceTune", 0) < 1) {
-            if (prefs.contains("ttsRate") && prefs.getFloat("ttsRate", 1f) == 1f) ed.putFloat("ttsRate", DEFAULT_TTS_RATE);
-            if (prefs.contains("ttsPitch") && prefs.getFloat("ttsPitch", 1f) == 1f) ed.putFloat("ttsPitch", DEFAULT_TTS_PITCH);
-            ed.putInt("voiceTune", 1);
         }
         // Build-time key preset: only fills an empty saved key, never overwrites one.
         if (prefs.getString("apiKey", "").isEmpty() && !BuildConfig.PRESET_API_KEY.isEmpty())
@@ -1917,7 +1882,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private View systemRow(String text, final Runnable retry) {
-        LinearLayout b = new LinearLayout(this);
+        LinearLayout b = new CapLayout(this, 0.85f, dp(720));   // v1.0.20: error / notice bubbles wrap across up to 85% of the chat width
         b.setOrientation(LinearLayout.VERTICAL);
         b.setBackground(rounded(th.sysBg, th.sysStroke, 14));
         b.setPadding(dp(13), dp(9), dp(13), dp(9));
@@ -1925,7 +1890,9 @@ public class MainActivity extends Activity implements Reply.Host {
         tv.setText(text);
         tv.setTextColor(th.sysText);
         tv.setTextSize(14 * textScale());
-        b.addView(tv);
+        tv.setLineSpacing(dp(2), 1f);
+        // v1.0.20: the text fills the bubble width so long errors wrap normally instead of collapsing into a narrow strip
+        b.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (retry != null) {
             TextView r = Reply.chip(this, th, "\u21BB Retry");
             r.setOnClickListener(v -> { haptic(v); messageList.removeView(b); retry.run(); });
@@ -1933,7 +1900,9 @@ public class MainActivity extends Activity implements Reply.Host {
             lp.topMargin = dp(6);
             b.addView(r, lp);
         }
-        b.setLayoutParams(rowParams(false));
+        LinearLayout.LayoutParams slp = rowParams(false);
+        slp.width = ViewGroup.LayoutParams.MATCH_PARENT;   // v1.0.20: capped at 85% by CapLayout, never squeezed by WRAP_CONTENT
+        b.setLayoutParams(slp);
         return b;
     }
 
@@ -4780,81 +4749,11 @@ public class MainActivity extends Activity implements Reply.Host {
         }
     }
 
-    private void applyVoice() {
-        if (tts == null || !ttsReady) return;
-        try {
-            String name = prefs.getString("ttsVoice", "");
-            boolean set = false;
-            if (!name.isEmpty() && tts.getVoices() != null) {
-                for (Voice v : tts.getVoices()) if (v.getName().equals(name) && !(NetPolicy.privateMode() && v.isNetworkConnectionRequired())) { tts.setVoice(v); set = true; break; }
-            }
-            if (!set) { Voice best = naturalVoice(); if (best != null) tts.setVoice(best); }
-        } catch (Exception ignored) {}
-        tts.setSpeechRate(prefs.getFloat("ttsRate", DEFAULT_TTS_RATE));
-        tts.setPitch(prefs.getFloat("ttsPitch", DEFAULT_TTS_PITCH));
-    }
-
-    /**
-     * Automatic voice: the most natural installed voice. Highest quality first (VERY_HIGH > HIGH > ...), English and
-     * en-US preferred, names hinting at neural/WaveNet/studio voices preferred, voices that need the internet skipped
-     * while offline. Returns null if the engine lists no voices.
-     */
-    private Voice naturalVoice() {
-        Set<Voice> all;
-        try { all = tts.getVoices(); } catch (Exception e) { return null; }
-        if (all == null) return null;
-        String myLang = Locale.getDefault().getLanguage();
-        Voice best = null; int bestScore = Integer.MIN_VALUE;
-        for (Voice v : all) {
-            if (v == null || v.getLocale() == null) continue;
-            if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) continue;
-            String lang = v.getLocale().getLanguage();
-            if (!"en".equals(lang) && !lang.equals(myLang)) continue;
-            int s = v.getQuality();                       // 100..500
-            if ("en".equals(lang)) s += 2000;
-            if ("US".equals(v.getLocale().getCountry())) s += 1000;
-            String n = v.getName().toLowerCase(Locale.US);
-            if (n.contains("neural") || n.contains("wavenet") || n.contains("studio") || n.contains("journey")) s += 60;
-            if (v.isNetworkConnectionRequired()) s += online && !NetPolicy.privateMode() ? 20 : -5000;
-            if (v.getLatency() >= Voice.LATENCY_VERY_HIGH) s -= 30;
-            if (s > bestScore) { bestScore = s; best = v; }
-        }
-        return best;
-    }
-
-    /** v4.5: open the Play Store page for Speech Services by Google. */
-    private void installGoogleVoices() {
-        keepUnlockedOnce = true;
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + GOOGLE_TTS))); return; } catch (Exception ignored) {}
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + GOOGLE_TTS))); }
-        catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open the Play Store"); }
-    }
-
-    /** v4.5: Google engine's own voice-data download screen (ACTION_INSTALL_TTS_DATA). */
-    private void downloadVoiceData() {
-        keepUnlockedOnce = true;
-        Intent i = new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA);
-        i.setPackage(GOOGLE_TTS);
-        try { startActivity(i); return; } catch (Exception ignored) {}
-        try { startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)); }
-        catch (Exception e) { keepUnlockedOnce = false; toast("Google voices aren't installed yet. Tap \u201CInstall Google voices\u201D first."); }
-    }
-
-    private void openTtsSettings() {
-        keepUnlockedOnce = true;
-        try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); return; } catch (Exception ignored) {}
-        try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); toast("Open Accessibility or System › Text-to-speech output"); }
-        catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open the voice settings on this phone"); }
-    }
 
     private boolean continuousMic() { return !"tap".equals(prefs.getString("micMode", "continuous")); }
     private long pauseMs() { return Math.round(Math.max(1.5f, Math.min(6f, prefs.getFloat("pauseSec", 2.5f))) * 1000); }
 
-    private boolean cloudVoice() { return "cloud".equals(prefs.getString("voiceEngine", "device")); }
-
     private void stopSpeaking() {
-        if (neural != null) neural.stop();   // v1.0.13: Source Voice
-        if (tts != null) try { tts.stop(); } catch (Exception ignored) {}
         if (player != null) { try { player.stop(); } catch (Exception ignored) {} player.release(); player = null; }
         speakToken++;
     }
@@ -4862,7 +4761,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private int speakToken = 0;
 
     private void toggleReadAloud() {
-        boolean speaking = (tts != null && tts.isSpeaking()) || (player != null && player.isPlaying()) || (neural != null && neural.isSpeaking());
+        boolean speaking = (player != null && player.isPlaying());
         if (speaking) { stopSpeaking(); return; }
         String last = null;
         for (int i = chat.messages.size() - 1; i >= 0; i--) {
@@ -4872,37 +4771,44 @@ public class MainActivity extends Activity implements Reply.Host {
         speak(last, null);
     }
 
-    /** Speak with the chosen engine; onDone runs on the UI thread when finished (used by Talk mode). */
+    /** v1.0.20: every spoken reply goes through the Studio Cloud Voice (selected in Settings > Voices). */
     private void speak(final String text, final Runnable onDone) {
         stopSpeaking();
         if (text == null || text.trim().isEmpty()) { if (onDone != null) onDone.run(); return; }
         if (talkActive) setTalkState("Speaking…", false);
         if (dialogueActive && dialogue != null) dialogue.setState(OrbView.SPEAKING, "Speaking", "Tap the orb to interrupt");
-        if (NetPolicy.privateMode()) { if (neuralWanted()) neuralSpeak(text, onDone); else deviceSpeak(text, onDone); return; }   // v4.6: Private mode = on-device voices only (Source Voice runs on this tablet)
-        if (!prefs.getString("elevenKey", "").trim().isEmpty()) { elevenSpeak(text, onDone); return; }
-        if (Features.VOICES && !prefs.getString("gcloudKey", "").trim().isEmpty() && !prefs.getString("gcloudVoice", "").trim().isEmpty()) { gcloudSpeak(text, onDone, prefs.getString("gcloudVoice", "")); return; }
-        if (neuralWanted()) { neuralSpeak(text, onDone); return; }   // v1.0.13: shared Source Voice (Kokoro-82M), falls back to the phone voice by itself
-        if (cloudVoice()) { cloudSpeak(text, onDone, false); return; }
-        studioOrDeviceSpeak(text, onDone);
+        studioSpeak(text, onDone, StudioVoice.normalize(prefs.getString(StudioVoice.PREF, StudioVoice.DEFAULT)));
     }
 
-    /** v1.0.19: studio voice through the Source Cloud AI Bridge (/ai/voice-turn, reads the reply word for word); phone voice if it fails. */
-    private void studioOrDeviceSpeak(final String rawText, final Runnable onDone) {
-        if (NetPolicy.privateMode()) { deviceSpeak(rawText, onDone); return; }
+    /**
+     * v1.0.20 Studio Cloud Voice: the Source Cloud AI Bridge (/ai/voice-turn) reads the reply word for word in the
+     * selected studio voice and returns MP3. There is no phone-voice, Google, ElevenLabs or Termux fallback.
+     */
+    private void studioSpeak(final String rawText, final Runnable onDone, final String voice) {
         final String text = VoiceText.clean(rawText);
         if (text.isEmpty()) { if (onDone != null) onDone.run(); return; }
+        if (NetPolicy.privateMode()) {
+            toast("Private mode is on, so the Studio Cloud Voice is paused.");
+            if (onDone != null) onDone.run();
+            return;
+        }
         final int token = speakToken;
+        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
         new Thread(() -> {
-            byte[] audio = null;
+            byte[] audio = null; String err = null;
             try {
                 String clip = text.length() > 3000 ? text.substring(0, 3000) : text;
-                audio = SourceCloudBridge.voiceBytes(Net.text("POST", SourceCloudBridge.VOICE_URL, null, SourceCloudBridge.voiceBody(clip, "coral")));
+                audio = SourceCloudBridge.voiceBytes(Net.text("POST", SourceCloudBridge.VOICE_URL, null, StudioVoice.body(clip, voice)));
                 if (audio.length < 200) audio = null;
-            } catch (Exception ignored) {}
-            final byte[] a = audio;
+            } catch (Exception ex) { err = errText(ex); }
+            final byte[] a = audio; final String fe = err;
             ui.post(() -> {
                 if (token != speakToken) return;
-                if (a == null) { final String remaining = text; deviceSpeak(remaining, onDone); return; }
+                if (a == null) {
+                    toast("Studio Cloud Voice couldn't play right now" + (fe == null ? "" : " (" + fe + ")") + ". Try again in a moment.");
+                    if (onDone != null) onDone.run();
+                    return;
+                }
                 try {
                     File out = new File(getCacheDir(), "studio-speech.mp3");
                     ChatStore.write(out, a);
@@ -4910,298 +4816,15 @@ public class MainActivity extends Activity implements Reply.Host {
                     player = new MediaPlayer();
                     player.setDataSource(out.getAbsolutePath());
                     player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
+                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken && onDone != null) onDone.run(); return true; });
                     player.prepare();
                     player.start();
-                } catch (Exception e) { deviceSpeak(text, onDone); }
+                } catch (Exception ex) {
+                    toast("Couldn't play the Studio Cloud Voice audio.");
+                    if (onDone != null) onDone.run();
+                }
             });
         }, "studio-voice").start();
-    }
-
-    // ---------------- v1.0.13 Source Voice (shared with Sevz and SourceBots) ----------------
-    private NeuralVoice neural;
-    private boolean neuralWanted() { return prefs.getBoolean("neuralVoice", true); }
-    private String neuralVoiceId() { return prefs.getString("neuralVoiceId", SourceVoice.DEFAULT_VOICE); }
-
-    /** Real-person neural voice from Source Voice on 127.0.0.1:8096: gapless, fast first sentence; the phone voice takes over if it isn't running. */
-    private void neuralSpeak(final String text, final Runnable onDone) {
-        final String clean = VoiceText.clean(text);
-        if (clean.isEmpty()) { if (onDone != null) onDone.run(); return; }
-        if (neural == null) neural = new NeuralVoice();
-        final int token = speakToken;
-        neural.speak(clean, neuralVoiceId(), SourceVoice.speedFromRate(prefs.getFloat("ttsRate", DEFAULT_TTS_RATE)), new NeuralVoice.Callback() {
-            @Override public void finished() { if (token == speakToken && onDone != null) onDone.run(); }
-            @Override public void fallback(String remaining) {
-                // v1.0.19: studio voice via the Source Cloud AI Bridge, then the automatic phone-voice fallback
-                if (token == speakToken && !isFinishing()) studioOrDeviceSpeak(remaining, onDone);
-            }
-        });
-    }
-
-    /** Saves the bundled source_voice.py to Download/ and copies the one Termux line (same as Sevz). */
-    private void saveSourceVoice() {
-        new Thread(() -> {
-            String err = null;
-            try {
-                if (Build.VERSION.SDK_INT < 29) throw new Exception("needs Android 10 or newer");
-                byte[] data;
-                try (java.io.InputStream in = getAssets().open("source_voice.py")) { data = SourceVoice.read(in, 1 << 20); }
-                android.content.ContentResolver cr = getContentResolver();
-                Uri col = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
-                try (android.database.Cursor cu = cr.query(col, new String[]{android.provider.MediaStore.MediaColumns._ID}, android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{"source_voice.py"}, null)) {
-                    while (cu != null && cu.moveToNext()) { try { cr.delete(android.content.ContentUris.withAppendedId(col, cu.getLong(0)), null, null); } catch (Exception ignored) {} }
-                }
-                ContentValues v = new ContentValues();
-                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "source_voice.py");
-                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/x-python");
-                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
-                Uri u = cr.insert(col, v);
-                if (u == null) throw new Exception("Android didn't make the file");
-                try (java.io.OutputStream o = cr.openOutputStream(u)) { o.write(data); }
-            } catch (Exception e) { err = e.getMessage(); }
-            final String fe = err;
-            runOnUiThread(() -> {
-                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Source Voice", SourceVoice.TERMUX_SETUP));
-                if (fe != null) { toast("Couldn't save source_voice.py to Downloads: " + fe); return; }
-                actionPopup("Saved Download/source_voice.py • Termux line copied");
-            });
-        }).start();
-    }
-
-    /** Settings > Voice: the Source Voice section (on/off, status, voice picker, preview, Termux setup). */
-    private void sourceVoiceSection(LinearLayout box) {
-        section(box, "Source Voice (real-person neural voice)");
-        box.addView(dialogTextSmall("Free Kokoro-82M neural voice running on this tablet in Termux (127.0.0.1:" + SourceVoice.port + "), shared with Sevz and SourceBots. "
-                + "Nothing leaves the tablet and there is no key or fee. If it isn't running, the phone voice below is used automatically."));
-        final CheckBox on = new CheckBox(this);
-        on.setText("Speak with Source Voice");
-        on.setTextColor(th.dialogText);
-        on.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
-        on.setChecked(neuralWanted());
-        on.setOnCheckedChangeListener((cb, v) -> { prefs.edit().putBoolean("neuralVoice", v).apply(); SourceVoice.forget(); });
-        box.addView(on);
-        final TextView status = dialogText("Source Voice: checking…");
-        status.setPadding(0, dp(4), 0, dp(4));
-        box.addView(status);
-        final TextView sel = dialogText("Voice: " + SourceVoice.label(neuralVoiceId()));
-        sel.setPadding(0, dp(2), 0, dp(4));
-        box.addView(sel);
-        new Thread(() -> {
-            SourceVoice.forget();
-            final boolean up = SourceVoice.available();
-            runOnUiThread(() -> status.setText(up ? "Source Voice: running (" + SourceVoice.engine() + ", " + SourceVoice.serverVoices().size() + " voices)"
-                    : "Source Voice: not running • tap “Set up Source Voice in Termux”"));
-        }).start();
-        smallButton(box, "Choose Source Voice…", v -> {
-            List<String> ids = new ArrayList<>(SourceVoice.serverVoices());
-            if (ids.isEmpty()) ids.addAll(java.util.Arrays.asList(SourceVoice.KOKORO_VOICES));
-            final List<String> order = SourceVoice.pickerOrder(ids);
-            String[] labels = new String[order.size()];
-            for (int i = 0; i < labels.length; i++) labels[i] = SourceVoice.label(order.get(i));
-            showThemed(themedDialog("Source Voice").setItems(labels, (d, w) -> {
-                prefs.edit().putString("neuralVoiceId", order.get(w)).apply();
-                sel.setText("Voice: " + labels[w]);
-                speak("Hello, I'm the Great Source. How can I help you today?", null);
-            }).setNegativeButton("Cancel", null));
-        });
-        smallButton(box, "▶ Preview Source Voice", v -> speak("Hello, I'm the Great Source. How can I help you today?", null));
-        smallButton(box, "Set up Source Voice in Termux", v -> saveSourceVoice());
-        box.addView(dialogTextSmall("Saves source_voice.py to Downloads and copies this Termux line:\n" + SourceVoice.TERMUX_SETUP));
-    }
-
-    /** ElevenLabs text-to-speech (only when the user has saved an ElevenLabs key). Falls back to the phone voice on any error. */
-    private void elevenSpeak(final String text, final Runnable onDone) {
-        final String key = prefs.getString("elevenKey", "").trim();
-        String vid = prefs.getString("elevenVoice", "").trim();
-        final String voice = vid.isEmpty() ? ELEVEN_FALLBACK_VOICE : vid;
-        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
-        final int token = speakToken;
-        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
-        new Thread(() -> {
-            File out = null; String err = null;
-            try {
-                byte[] audio = Net.elevenTts(voice, key, clip, ELEVEN_MODEL);
-                if (audio.length < 200) throw new Exception("no audio returned");
-                out = new File(getCacheDir(), "speech-eleven.mp3");
-                ChatStore.write(out, audio);
-            } catch (Exception e) { err = e instanceof Net.HttpError ? friendly(e) : errText(e); }
-            final File f = out; final String fe = err;
-            runOnUiThread(() -> {
-                if (token != speakToken || isFinishing()) return;
-                if (f == null) { toast("ElevenLabs voice failed (" + fe + "); using the phone voice"); deviceSpeak(text, onDone); return; }
-                try {
-                    player = new MediaPlayer();
-                    player.setDataSource(f.getAbsolutePath());
-                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
-                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken) deviceSpeak(text, onDone); return true; });
-                    player.prepare();
-                    player.start();
-                } catch (Exception e) {
-                    if (player != null) { try { player.release(); } catch (Exception ignored) {} player = null; }
-                    toast("Couldn't play the ElevenLabs audio; using the phone voice");
-                    deviceSpeak(text, onDone);
-                }
-            });
-        }).start();
-    }
-
-    /** v4.6: Google Cloud Text-to-Speech with the user's own key (Chirp 3 HD / Neural2 / WaveNet). Falls back to the phone voice. */
-    private void gcloudSpeak(final String text, final Runnable onDone, final String voiceName) {
-        final String key = prefs.getString("gcloudKey", "").trim();
-        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
-        final int token = speakToken;
-        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
-        new Thread(() -> {
-            File out = null; String err = null;
-            try {
-                String lang = voiceName.length() > 5 ? voiceName.substring(0, 5) : "en-US";
-                JSONObject body = new JSONObject()
-                        .put("input", new JSONObject().put("text", clip))
-                        .put("voice", new JSONObject().put("languageCode", lang).put("name", voiceName))
-                        .put("audioConfig", new JSONObject().put("audioEncoding", "MP3"));
-                JSONObject r = Net.json("POST", "https://texttospeech.googleapis.com/v1/text:synthesize?key=" + Uri.encode(key), null, body);
-                byte[] audio = Base64.decode(r.optString("audioContent", ""), Base64.DEFAULT);
-                if (audio.length < 200) throw new Exception("no audio returned");
-                out = new File(getCacheDir(), "speech-gcloud.mp3");
-                ChatStore.write(out, audio);
-            } catch (Exception e) { err = e instanceof Net.HttpError ? "HTTP " + ((Net.HttpError) e).code : errText(e); }
-            final File f = out; final String fe = err;
-            runOnUiThread(() -> {
-                if (token != speakToken || isFinishing()) return;
-                if (f == null) { toast("Google Cloud voice failed (" + fe + "); using the phone voice"); deviceSpeak(text, onDone); return; }
-                try {
-                    player = new MediaPlayer();
-                    player.setDataSource(f.getAbsolutePath());
-                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
-                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken) deviceSpeak(text, onDone); return true; });
-                    player.prepare();
-                    player.start();
-                } catch (Exception e) {
-                    if (player != null) { try { player.release(); } catch (Exception ignored) {} player = null; }
-                    deviceSpeak(text, onDone);
-                }
-            });
-        }).start();
-    }
-
-    /** Lists Google Cloud en-US Chirp 3 HD, Neural2 and WaveNet voices with the given key. Background thread. */
-    private List<String[]> gcloudVoices(String key) throws Exception {
-        JSONArray v = Net.json("GET", "https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=" + Uri.encode(key), null, null).optJSONArray("voices");
-        List<String[]> out = new ArrayList<>();
-        if (v == null) return out;
-        for (int i = 0; i < v.length(); i++) {
-            JSONObject o = v.getJSONObject(i);
-            String name = o.optString("name");
-            int rank = name.contains("Chirp3-HD") ? 0 : name.contains("Neural2") ? 1 : name.contains("Wavenet") ? 2 : -1;
-            if (rank < 0) continue;
-            String g = o.optString("ssmlGender", "").toLowerCase(Locale.US);
-            String fam = rank == 0 ? "Chirp 3 HD" : rank == 1 ? "Neural2" : "WaveNet";
-            out.add(new String[]{name, fam + " \u2013 " + name.substring(name.lastIndexOf('-') + 1) + (g.isEmpty() ? "" : " (" + g + ")"), String.valueOf(rank)});
-        }
-        Collections.sort(out, (a, b) -> a[2].equals(b[2]) ? a[0].compareTo(b[0]) : a[2].compareTo(b[2]));
-        return out;
-    }
-
-    private void deviceSpeak(final String rawText, final Runnable onDone) {
-        if (tts == null || !ttsReady) { toast("Text-to-speech is not available on this device"); if (onDone != null) onDone.run(); return; }
-        final String text = VoiceText.clean(rawText);   // v1.0.13: smooth read (no markdown, emoji or URLs read aloud; line breaks become sentences)
-        if (text.isEmpty()) { if (onDone != null) onDone.run(); return; }
-        applyVoice();
-        final int token = speakToken;
-        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override public void onStart(String id) {}
-            @Override public void onDone(String id) { if ("last".equals(id)) ui.post(() -> { if (token == speakToken && onDone != null) onDone.run(); }); }
-            @Override public void onError(String id) { ui.post(() -> { if (token == speakToken && onDone != null) onDone.run(); }); }
-        });
-        List<String> chunks = new ArrayList<>();
-        int max = Math.min(3800, TextToSpeech.getMaxSpeechInputLength() - 10);
-        String rest = text.trim();
-        while (rest.length() > max) {
-            int cut = rest.lastIndexOf(". ", max);
-            if (cut < max / 2) cut = rest.lastIndexOf(' ', max);
-            if (cut < max / 2) cut = max;
-            chunks.add(rest.substring(0, cut + 1));
-            rest = rest.substring(cut + 1).trim();
-        }
-        chunks.add(rest);
-        for (int i = 0; i < chunks.size(); i++)
-            tts.speak(chunks.get(i), i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, i == chunks.size() - 1 ? "last" : "part" + i);
-    }
-
-    /** Price for cloud speech of n characters, from OpenRouter's public list. Returns 0 for free, -1 if unknown. */
-    private double cloudPrice(String model, int chars) {
-        try {
-            JSONArray d = Net.json("GET", trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)) + "/models?output_modalities=speech", null, null).getJSONArray("data");
-            for (int i = 0; i < d.length(); i++) {
-                JSONObject m = d.getJSONObject(i);
-                if (!model.equals(m.optString("id"))) continue;
-                JSONObject p = m.optJSONObject("pricing");
-                if (p == null) return -1;
-                double prompt = p.optDouble("prompt", 0), comp = p.optDouble("completion", 0);
-                if (comp > 0 && comp < 0.001) return prompt * chars / 4.0 + comp * chars * 1.7; // token-priced audio (rough)
-                return prompt * chars + (comp >= 0.001 ? comp : 0);
-            }
-        } catch (Exception ignored) {}
-        return -1;
-    }
-
-    private void cloudSpeak(final String text, final Runnable onDone, final boolean preview) {
-        final String key = prefs.getString("apiKey", "");
-        final String model = prefs.getString("cloudTtsModel", DEFAULT_CLOUD_TTS_MODEL);
-        final String voice = prefs.getString("cloudTtsVoice", "");
-        final String instr = prefs.getString("cloudTtsInstructions", DEFAULT_CLOUD_TTS_INSTRUCTIONS);
-        final String clip = text.length() > 4000 ? text.substring(0, 4000) : text;
-        final int token = speakToken;
-        new Thread(() -> {
-            final double price = cloudPrice(model, clip.length());
-            runOnUiThread(() -> {
-                if (token != speakToken) return;
-                Runnable go = () -> cloudFetchAndPlay(key, model, voice, instr, clip, onDone, token);
-                if (price == 0 || cloudVoiceApproved) { go.run(); return; }
-                String p = price < 0 ? "unknown (check OpenRouter)" : String.format(Locale.US, price < 0.01 ? "about $%.4f" : "about $%.3f", price);
-                showThemed(themedDialog("Use the paid cloud voice?")
-                        .setView(dialogText("Model: " + model + "\nThis reply: " + clip.length() + " characters\nPrice: " + p
-                                + "\n\nCharged to your OpenRouter credits. \"Allow this session\" skips this question until the app is closed."))
-                        .setPositiveButton("Speak", (d, w) -> go.run())
-                        .setNeutralButton("Allow this session", (d, w) -> { cloudVoiceApproved = true; go.run(); })
-                        .setNegativeButton("Use phone voice", (d, w) -> deviceSpeak(text, onDone)));
-            });
-        }).start();
-    }
-
-    private void cloudFetchAndPlay(String key, String model, String voice, String instr, String text, Runnable onDone, int token) {
-        if (talkActive) setTalkState("Speaking… (preparing voice)", false);
-        new Thread(() -> {
-            File out = null; String err = null;
-            try {
-                JSONObject body = new JSONObject().put("model", model).put("input", text).put("response_format", "mp3");
-                if (!voice.isEmpty()) body.put("voice", voice);
-                if (!instr.isEmpty()) body.put("instructions", instr);
-                byte[] audio = Net.bytes(trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)) + "/audio/speech", key, body);
-                if (audio.length < 200) throw new Exception("no audio returned");
-                out = new File(getCacheDir(), "speech.mp3");
-                ChatStore.write(out, audio);
-            } catch (Exception e) { err = e instanceof Net.HttpError ? friendly(e) : errText(e); }
-            final File f = out; final String fe = err;
-            runOnUiThread(() -> {
-                if (token != speakToken) return;
-                if (f == null) {
-                    toast("Cloud voice failed (" + fe + "); using the phone voice");
-                    deviceSpeak(text, onDone);
-                    return;
-                }
-                try {
-                    player = new MediaPlayer();
-                    player.setDataSource(f.getAbsolutePath());
-                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
-                    player.prepare();
-                    player.start();
-                } catch (Exception e) {
-                    toast("Couldn't play cloud audio; using the phone voice");
-                    deviceSpeak(text, onDone);
-                }
-            });
-        }).start();
     }
 
     // =====================================================================================
@@ -5381,317 +5004,51 @@ public class MainActivity extends Activity implements Reply.Host {
 
     // =====================================================================================
     // Voice picker
-    // =====================================================================================
-
-    private static String friendlyVoice(Voice v, int n) {
-        Locale l = v.getLocale();
-        String lang = l == null ? "Unknown" : l.getDisplayName(Locale.US);
-        String q = v.getQuality() >= Voice.QUALITY_VERY_HIGH ? "very high quality" : v.getQuality() >= Voice.QUALITY_HIGH ? "high quality" : "standard";
-        String net = v.isNetworkConnectionRequired() ? "online" : "offline";
-        String code = v.getName();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("-x-([a-z0-9]+)-").matcher(code);
-        String tag = m.find() ? m.group(1).toUpperCase(Locale.US) : "#" + n;
-        return lang + " · Voice " + tag + " · " + q + " · " + net;
-    }
-
-    /** Higher = more natural: quality, English (US first), neural-ish names, online voices when allowed. */
-    private int voiceScore(Voice v) {
-        int s = v.getQuality();
-        Locale l = v.getLocale();
-        if (l != null && "en".equals(l.getLanguage())) s += 2000;
-        if (l != null && "US".equals(l.getCountry())) s += 1000;
-        String n = v.getName().toLowerCase(Locale.US);
-        if (n.contains("neural") || n.contains("wavenet") || n.contains("studio") || n.contains("journey")) s += 60;
-        if (v.isNetworkConnectionRequired()) s += NetPolicy.privateMode() ? -3000 : 40;
-        return s;
-    }
-
-    /** Best-known genders of Google's English voice codes (Google's API doesn't report gender). */
-    private static final Map<String, String> GOOGLE_GENDER = new java.util.HashMap<>();
-    static {
-        String[][] g = {{"iob", "Female"}, {"iog", "Female"}, {"iol", "Male"}, {"iom", "Male"}, {"sfg", "Female"}, {"tpc", "Female"}, {"tpd", "Male"}, {"tpf", "Female"},
-                {"gba", "Female"}, {"gbb", "Male"}, {"gbc", "Female"}, {"gbd", "Male"}, {"gbg", "Female"}, {"rjs", "Male"},
-                {"afh", "Female"}, {"aua", "Female"}, {"aub", "Male"}, {"auc", "Female"}, {"aud", "Male"},
-                {"ahp", "Female"}, {"cxx", "Female"}, {"ene", "Female"}, {"end", "Male"}};
-        for (String[] p : g) GOOGLE_GENDER.put(p[0], p[1]);
-    }
-
-    /** "Google US – Female 3 (natural, online)" style names; other engines fall back to the v4.4 description. */
-    private String googleFriendly(Voice v, Map<String, Integer> numbering, int n) {
-        String name = v.getName();
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([a-z]{2})-([a-z]{2})-x-([a-z0-9]+)-(local|network)$").matcher(name.toLowerCase(Locale.US));
-        boolean google = GOOGLE_TTS.equals(ttsEngineInUse) || m.find();
-        if (!google) return friendlyVoice(v, n);
-        Locale l = v.getLocale();
-        String cc = l == null ? "" : l.getCountry();
-        String region = "US".equals(cc) ? "US" : "GB".equals(cc) ? "UK" : "AU".equals(cc) ? "Australia" : "IN".equals(cc) ? "India" : "NG".equals(cc) ? "Nigeria" : (l == null ? "?" : l.getDisplayCountry(Locale.US));
-        if (l != null && !"en".equals(l.getLanguage())) region = l.getDisplayName(Locale.US);
-        m.reset();
-        String code = m.find() ? m.group(3) : null;
-        String gender = code != null && GOOGLE_GENDER.containsKey(code) ? GOOGLE_GENDER.get(code) : "Voice";
-        String k = region + gender;
-        int num = (numbering.containsKey(k) ? numbering.get(k) : 0) + 1;
-        numbering.put(k, num);
-        String q = v.getQuality() >= Voice.QUALITY_VERY_HIGH ? "natural" : v.getQuality() >= Voice.QUALITY_HIGH ? "high quality" : "standard";
-        String head = code == null ? "Google " + region + " \u2013 default voice" : "Google " + region + " \u2013 " + gender + " " + num;
-        return head + " (" + q + ", " + (v.isNetworkConnectionRequired() ? "online" : "offline") + ")";
-    }
-
-    private void switchToGoogleTts() {
-        try { if (tts != null) tts.shutdown(); } catch (Exception ignored) {}
-        ttsReady = false;
-        ttsEngineInUse = GOOGLE_TTS;
-        prefs.edit().putString("ttsEngine", GOOGLE_TTS).putString("ttsVoice", "").apply();
-        tts = new TextToSpeech(this, status -> { ttsReady = (status == TextToSpeech.SUCCESS); if (ttsReady) { applyVoice(); runOnUiThread(() -> toast("Google voices engine ready: reopen Voice to pick one")); } }, GOOGLE_TTS);
-    }
-
+    /** v1.0.20: Settings > Voices / menu > Voice. Six Studio Cloud Voices, one tap to switch, with Test / Preview. */
     private void showVoicePicker() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
-
-        sourceVoiceSection(box);   // v1.0.13
-        section(box, "Engine");
-        final CheckBox cloud = new CheckBox(this);
-        cloud.setText("Use cloud voice (OpenRouter) instead of the phone's voices");
-        cloud.setTextColor(th.dialogText);
-        cloud.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
-        cloud.setChecked(cloudVoice());
-        box.addView(cloud);
-        // v4.6: which phone engine is in use; one tap to switch to Google's (most natural) engine
-        boolean googleInstalled = false;
-        try { getPackageManager().getPackageInfo(GOOGLE_TTS, 0); googleInstalled = true; } catch (Exception ignored) {}
-        String engName = ttsEngineInUse == null ? (tts != null ? String.valueOf(tts.getDefaultEngine()) : "none") : ttsEngineInUse;
-        if (Features.VOICES) box.addView(dialogTextSmall("Phone engine: " + (GOOGLE_TTS.equals(engName) ? "Speech Services by Google" : engName)
-                + (googleInstalled ? "" : " \u2022 Google's engine isn't installed (tap Install Google voices below)")));
-        if (Features.VOICES && googleInstalled && !GOOGLE_TTS.equals(engName)) smallButton(box, "Use Google's voices engine", v -> switchToGoogleTts());
-
-        section(box, "Phone voices");
+        section(box, "Studio Cloud Voices");
+        box.addView(dialogTextSmall("Replies are spoken by the Studio Cloud Voice through your Source Cloud AI Bridge. "
+                + "Tap a voice to switch; it is saved right away and used for every spoken reply."));
+        final String[] chosen = {StudioVoice.normalize(prefs.getString(StudioVoice.PREF, StudioVoice.DEFAULT))};
         final TextView current = dialogText("");
         current.setPadding(0, dp(4), 0, dp(4));
         box.addView(current);
-        final LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        box.addView(list);
-        final String[] chosen = {prefs.getString("ttsVoice", "")};
-        final float[] rate = {prefs.getFloat("ttsRate", DEFAULT_TTS_RATE)}, pitch = {prefs.getFloat("ttsPitch", DEFAULT_TTS_PITCH)};
-        List<Voice> voices = new ArrayList<>();
-        try { if (tts != null && ttsReady && tts.getVoices() != null) voices.addAll(tts.getVoices()); } catch (Exception ignored) {}
-        final String myLang = Locale.getDefault().getLanguage();
-        // v4.6: English voices (and the phone's own language), most natural first
-        for (Iterator<Voice> it = voices.iterator(); it.hasNext(); ) {
-            Voice v = it.next();
-            String lg = v.getLocale() == null ? "" : v.getLocale().getLanguage();
-            if (Features.VOICES && !"en".equals(lg) && !myLang.equals(lg)) it.remove();
-        }
-        Collections.sort(voices, (a, b) -> {
-            if (!Features.VOICES) {   // v4.5 order
-                boolean ae = a.getLocale() != null && myLang.equals(a.getLocale().getLanguage());
-                boolean be = b.getLocale() != null && myLang.equals(b.getLocale().getLanguage());
-                if (ae != be) return ae ? -1 : 1;
-                int c0 = String.valueOf(a.getLocale()).compareTo(String.valueOf(b.getLocale()));
-                return c0 != 0 ? c0 : a.getName().compareTo(b.getName());
-            }
-            int c1 = Integer.compare(voiceScore(b), voiceScore(a));
-            return c1 != 0 ? c1 : a.getName().compareTo(b.getName());
-        });
-        final Map<String, Integer> numbering = new java.util.HashMap<>();
-        final Map<String, String> labels = new java.util.HashMap<>();
-        Voice autoV = null;
-        try { if (tts != null && ttsReady) autoV = naturalVoice(); } catch (Exception ignored) {}
-        final String autoLabel = "Automatic: most natural voice" + (autoV == null ? "" : " (now " + friendlyVoice(autoV, 0) + ")");
-        {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView t = new TextView(this);
-            t.setText("\u2728 " + autoLabel);
-            t.setTextColor(th.dialogAccent);
-            t.setTypeface(Typeface.DEFAULT_BOLD);
-            t.setTextSize(13);
-            t.setPadding(0, dp(8), dp(6), dp(8));
-            row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            final Voice av = autoV;
-            if (av != null) {
-                TextView play = Reply.chip(this, th, "\u25B6");
-                play.setContentDescription("Preview");
-                play.setOnClickListener(x -> {
-                    if (tts == null) return;
-                    stopSpeaking();
-                    tts.setVoice(av);
-                    tts.setSpeechRate(rate[0]);
-                    tts.setPitch(pitch[0]);
-                    tts.speak("Hello, I'm the Great Source. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "preview");
-                });
-                row.addView(play);
-            }
-            row.setOnClickListener(x -> { chosen[0] = ""; current.setText("Selected: " + autoLabel); haptic(x); });
-            list.addView(row);
-        }
-        if (voices.isEmpty()) list.addView(dialogText("No phone voices found. Install voices in Android Settings › Text-to-speech."));
-        int n = 0;
-        for (final Voice v : voices) {
-            n++;
-            if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) continue;
-            final String label = (Features.VOICES ? googleFriendly(v, numbering, n) : friendlyVoice(v, n)) + (NetPolicy.privateMode() && v.isNetworkConnectionRequired() ? " \u2013 not used in Private mode" : "");
-            labels.put(v.getName(), label);
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView t = new TextView(this);
-            t.setText(label);
-            t.setTextColor(th.dialogText);
-            t.setTextSize(13);
-            t.setPadding(0, dp(8), dp(6), dp(8));
-            row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView play = Reply.chip(this, th, "\u25B6");
-            play.setContentDescription("Preview");
-            play.setOnClickListener(x -> {
-                if (tts == null) return;
-                stopSpeaking();
-                tts.setVoice(v);
-                tts.setSpeechRate(rate[0]);
-                tts.setPitch(pitch[0]);
-                tts.speak("Hello, I'm the Great Source. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "preview");
+        final TextView[] marks = new TextView[StudioVoice.IDS.length];
+        final Runnable refresh = () -> {
+            current.setText("Selected: " + StudioVoice.label(chosen[0]));
+            for (int i = 0; i < marks.length; i++) marks[i].setText(StudioVoice.IDS[i].equals(chosen[0]) ? "\u2713  " + StudioVoice.label(StudioVoice.IDS[i]) : "     " + StudioVoice.label(StudioVoice.IDS[i]));
+        };
+        for (int i = 0; i < StudioVoice.IDS.length; i++) {
+            final String id = StudioVoice.IDS[i];
+            TextView row = dialogText("");
+            row.setTextSize(15);
+            row.setPadding(dp(4), dp(10), dp(4), dp(10));
+            row.setContentDescription("Studio voice " + StudioVoice.name(id));
+            row.setOnClickListener(x -> {
+                chosen[0] = id;
+                prefs.edit().putString(StudioVoice.PREF, id).apply();
+                refresh.run();
+                haptic(x);
+                previewStudioVoice(id);
             });
-            row.addView(play);
-            row.setOnClickListener(x -> { chosen[0] = v.getName(); current.setText("Selected: " + label); haptic(x); });
-            list.addView(row);
+            marks[i] = row;
+            box.addView(row);
         }
-        String cur = chosen[0];
-        current.setText(cur.isEmpty() ? "Selected: " + autoLabel : "Selected: " + (labels.containsKey(cur) ? labels.get(cur) : cur));
-
-        smallButton(box, "Get more natural voices…", v -> openTtsSettings());
-        smallButton(box, "Install Google voices (Speech Services by Google)", v -> installGoogleVoices());
-        smallButton(box, "Download voice data (Google engine)", v -> downloadVoiceData());
-        box.addView(dialogTextSmall("Opens Android's text-to-speech settings. Pick Google's speech engine, then Install voice data › English (United States) and download the voices; the newest ones sound the least robotic. They then appear above (and Automatic picks the best one)."));
-        final TextView rateL = dialogText("");
-        final TextView pitchL = dialogText("");
-        rateL.setPadding(0, dp(10), 0, 0);
-        pitchL.setPadding(0, dp(10), 0, 0);
-        box.addView(rateL);
-        SeekBar rs = new SeekBar(this);
-        rs.setMax(150);
-        rs.setProgress(Math.round((rate[0] - 0.5f) * 100));
-        rs.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
-        rs.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
-        box.addView(rs);
-        box.addView(pitchL);
-        SeekBar ps = new SeekBar(this);
-        ps.setMax(150);
-        ps.setProgress(Math.round((pitch[0] - 0.5f) * 100));
-        ps.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
-        ps.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
-        box.addView(ps);
-        rateL.setText(String.format(Locale.US, "Speech rate: %.2fx", rate[0]));
-        pitchL.setText(String.format(Locale.US, "Pitch: %.2f", pitch[0]));
-        SeekBar.OnSeekBarChangeListener l = new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
-                if (s == rs) { rate[0] = 0.5f + p / 100f; rateL.setText(String.format(Locale.US, "Speech rate: %.2fx", rate[0])); }
-                else { pitch[0] = 0.5f + p / 100f; pitchL.setText(String.format(Locale.US, "Pitch: %.2f", pitch[0])); }
-            }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
-        };
-        rs.setOnSeekBarChangeListener(l);
-        ps.setOnSeekBarChangeListener(l);
-
-        final LinearLayout realBox = box;
-        final LinearLayout gBox = new LinearLayout(this);
-        gBox.setOrientation(LinearLayout.VERTICAL);
-        if (Features.VOICES) realBox.addView(gBox);
-        box = gBox;
-        section(box, "Google Cloud voices (optional)");
-        box.addView(dialogTextSmall("Google's best studio-quality voices (Chirp 3 HD, Neural2, WaveNet). Needs your own Google Cloud API key from a project "
-                + "with billing turned on and the Text-to-Speech API enabled. Google gives a free monthly allowance; beyond it Google bills that account. "
-                + "Blank key = never used. The key stays on this phone and is never put in backups. Your reply text goes to Google when this is used."));
-        final EditText gKey = field(box, "Google Cloud API key", prefs.getString("gcloudKey", ""), true);
-        final String[] gVoice = {prefs.getString("gcloudVoice", "")};
-        final TextView gSel = dialogText(gVoice[0].isEmpty() ? "Google Cloud voice: none (phone voice is used)" : "Google Cloud voice: " + gVoice[0]);
-        box.addView(gSel);
-        smallButton(box, "List Google Cloud voices…", v -> {
-            final String k = gKey.getText().toString().trim();
-            if (k.isEmpty()) { toast("Enter your Google Cloud API key first"); return; }
-            prefs.edit().putString("gcloudKey", k).apply();   // the allowlist only opens Google's TTS host once a key is saved
-            toast("Loading Google Cloud voices…");
-            new Thread(() -> {
-                List<String[]> gv = null; String err = null;
-                try { gv = gcloudVoices(k); } catch (Exception e) { err = e instanceof Net.HttpError ? "HTTP " + ((Net.HttpError) e).code + ": " + e.getMessage() : errText(e); }
-                final List<String[]> fgv = gv; final String fe = err;
-                runOnUiThread(() -> {
-                    if (fgv == null) { toast("Couldn't list voices: " + fe); return; }
-                    if (fgv.isEmpty()) { toast("No Chirp 3 HD / Neural2 / WaveNet voices returned"); return; }
-                    LinearLayout gl = new LinearLayout(this);
-                    gl.setOrientation(LinearLayout.VERTICAL);
-                    gl.setPadding(dp(20), dp(4), dp(20), 0);
-                    final Page[] dd = new Page[1];
-                    for (final String[] one : fgv) {
-                        LinearLayout row = new LinearLayout(this);
-                        row.setGravity(Gravity.CENTER_VERTICAL);
-                        TextView t = new TextView(this);
-                        t.setText(one[1]);
-                        t.setTextColor(th.dialogText);
-                        t.setTextSize(13);
-                        t.setPadding(0, dp(8), dp(6), dp(8));
-                        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                        TextView play = Reply.chip(this, th, "\u25B6");
-                        play.setContentDescription("Preview " + one[1]);
-                        play.setOnClickListener(x -> { stopSpeaking(); gcloudSpeak("Hello, I'm the Great Source. How can I help you today?", null, one[0]); });
-                        row.addView(play);
-                        row.setOnClickListener(x -> { gVoice[0] = one[0]; gSel.setText("Google Cloud voice: " + one[1]); if (dd[0] != null) dd[0].dismiss(); });
-                        gl.addView(row);
-                    }
-                    ScrollView gsv = new ScrollView(this);
-                    gsv.addView(gl);
-                    dd[0] = showPage(page("Google Cloud voices").setView(gsv).setNegativeButton("Close", null));
-                });
-            }).start();
-        });
-        smallButton(box, "Stop using Google Cloud voice", v -> { gVoice[0] = ""; gSel.setText("Google Cloud voice: none (phone voice is used)"); });
-        box = realBox;
-
-        section(box, "Cloud voice (OpenRouter)");
-        box.addView(dialogTextSmall("Default: " + DEFAULT_CLOUD_TTS_MODEL + " (free) steered by the style below. "
-                + "No preset voice on OpenRouter is labelled African-American/Southern; the style instruction asks for it, "
-                + "and results vary. Paid models show a price before speaking."));
-        final EditText cModel = field(box, "Cloud voice model", prefs.getString("cloudTtsModel", DEFAULT_CLOUD_TTS_MODEL), false);
-        final EditText cVoice = field(box, "Voice name (blank = model default)", prefs.getString("cloudTtsVoice", ""), false);
-        final EditText cInstr = field(box, "Speaking style", prefs.getString("cloudTtsInstructions", DEFAULT_CLOUD_TTS_INSTRUCTIONS), false);
-        cInstr.setSingleLine(false);
-        cInstr.setMaxLines(4);
-        final TextView priceL = dialogTextSmall("Price: checking…");
-        box.addView(priceL);
-        final Runnable checkPrice = () -> {
-            final String m = cModel.getText().toString().trim();
-            new Thread(() -> {
-                double p = cloudPrice(m, 1000);
-                runOnUiThread(() -> priceL.setText(p == 0 ? "Price: free" : p < 0 ? "Price: unknown for this model"
-                        : String.format(Locale.US, "Price: about $%.4f per 1,000 characters (≈ a medium reply)", p)));
-            }).start();
-        };
-        checkPrice.run();
-        smallButton(box, "Check price", v -> checkPrice.run());
-        smallButton(box, "Preview cloud voice", v -> {
-            prefs.edit().putString("cloudTtsModel", cModel.getText().toString().trim())
-                    .putString("cloudTtsVoice", cVoice.getText().toString().trim())
-                    .putString("cloudTtsInstructions", cInstr.getText().toString().trim()).apply();
-            stopSpeaking();
-            cloudSpeak("Hey there, I'm the Great Source. Ask me anything, and we'll figure it out together.", null, true);
-        });
-
+        refresh.run();
+        smallButton(box, "\u25B6 Test / Preview voice", v -> previewStudioVoice(chosen[0]));
+        box.addView(dialogTextSmall("Test / Preview plays \u201C" + StudioVoice.PREVIEW_TEXT + "\u201D in the selected voice."));
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        showPage(page("Voice").setView(sv)
-                .setPositiveButton("Save", (d, w) -> {
-                    if (ttsEngineInUse != null) prefs.edit().putString("ttsEngine", ttsEngineInUse).apply();
-                    if (Features.VOICES) prefs.edit().putString("gcloudKey", gKey.getText().toString().trim()).putString("gcloudVoice", gVoice[0]).apply();
-                    prefs.edit().putString("ttsVoice", chosen[0]).putFloat("ttsRate", rate[0]).putFloat("ttsPitch", pitch[0])
-                            .putString("voiceEngine", cloud.isChecked() ? "cloud" : "device")
-                            .putString("cloudTtsModel", cModel.getText().toString().trim())
-                            .putString("cloudTtsVoice", cVoice.getText().toString().trim())
-                            .putString("cloudTtsInstructions", cInstr.getText().toString().trim()).apply();
-                    applyVoice();
-                    toast("Voice saved");
-                })
-                .setNegativeButton("Cancel", (d, w) -> { stopSpeaking(); applyVoice(); }));
+        showPage(page("Voices").setView(sv).setPositiveButton("Done", (d, w) -> stopSpeaking()));
+    }
+
+    /** Plays the preview sentence in the given studio voice (stops anything currently speaking first). */
+    private void previewStudioVoice(String id) {
+        stopSpeaking();
+        studioSpeak(StudioVoice.PREVIEW_TEXT, null, StudioVoice.normalize(id));
     }
 
     private TextView dialogTextSmall(String s) {
@@ -5762,15 +5119,16 @@ public class MainActivity extends Activity implements Reply.Host {
         smallButton(box, "Deletion audit log…", v -> showDeletionAudit());   // v1.0.16
         final CheckBox barge = checkbox(Features.BARGE_IN ? box : new LinearLayout(this), "Open Dialogue: stop talking when I start speaking (barge-in)", prefs.getBoolean("bargeIn", true));
 
-        section(box, "Voice");
-        smallButton(box, "Voice, rate & pitch…", v -> showVoicePicker());
+        section(box, "Voices");
+        final TextView svNow = dialogText("Studio Cloud Voice: " + StudioVoice.label(prefs.getString(StudioVoice.PREF, StudioVoice.DEFAULT)));
+        box.addView(svNow);
+        smallButton(box, "Choose Studio Cloud Voice (Eve, Ara, Rex, Sal, Leo, Una)…", v -> showVoicePicker());
         final CheckBox autoRead = new CheckBox(this);
         autoRead.setText("Read every reply aloud automatically");
         autoRead.setTextColor(th.dialogText);
         autoRead.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
         autoRead.setChecked(prefs.getBoolean("autoRead", false));
         box.addView(autoRead);
-        smallButton(box, "Get more natural voices…", v -> openTtsSettings());
 
         section(box, "Microphone");
         final boolean[] contMic = {continuousMic()};
@@ -5803,16 +5161,6 @@ public class MainActivity extends Activity implements Reply.Host {
         muteBeep.setButtonTintList(ColorStateList.valueOf(c(GOLD)));
         muteBeep.setChecked(prefs.getBoolean("muteBeep", true));
         box.addView(muteBeep);
-
-        section(box, "ElevenLabs voice (optional)");
-        box.addView(dialogTextSmall("Leave blank to use the phone's voice. With your own ElevenLabs key, replies are spoken by ElevenLabs "
-                + "(model " + ELEVEN_MODEL + ", uses your ElevenLabs credits). The key stays on this phone and is never put in backups. "
-                + "If ElevenLabs fails, the phone voice is used."));
-        final EditText elKey = field(box, "ElevenLabs API key", prefs.getString("elevenKey", ""), true);
-        final EditText elVoice = field(box, "ElevenLabs voice ID (blank = ElevenLabs sample voice)", prefs.getString("elevenVoice", ""), false);
-        box.addView(dialogTextSmall("For the warm Southern narrator: in ElevenLabs' Voice Library search \"Kelli LaShae - Warm Southern Narrator\", "
-                + "add it to My Voices, copy its Voice ID and paste it here."));
-
         section(box, "Appearance");
         final boolean[] night = {th.night};
         final Button themeBtn = smallButton(box, "", null);
@@ -5872,8 +5220,6 @@ public class MainActivity extends Activity implements Reply.Host {
                             .putString("micMode", contMic[0] ? "continuous" : "tap")
                             .putFloat("pauseSec", pauseS[0])
                             .putBoolean("muteBeep", muteBeep.isChecked())
-                            .putString("elevenKey", elKey.getText().toString().trim())
-                            .putString("elevenVoice", elVoice.getText().toString().trim())
                             .putBoolean("localThink", localThink.isChecked())
                             .putBoolean(SevBrain.PREF_FALLBACK, sevFallbackBox.isChecked())
                             .putBoolean(SevBrain.PREF_ALWAYS, sevAlwaysBox.isChecked())
@@ -6105,15 +5451,15 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
-        final CheckBox priv = checkbox(Features.PRIVATE_MODE ? box : new LinearLayout(this), "\uD83D\uDD12 Private mode: on-device model only, no network at all (except the one-time model download), offline speech recognition and offline voices", prefs.getBoolean("privateMode", false));
+        final CheckBox priv = checkbox(Features.PRIVATE_MODE ? box : new LinearLayout(this), "\uD83D\uDD12 Private mode: on-device model only, no network at all (except the one-time model download), offline speech recognition, and the Studio Cloud Voice is paused", prefs.getBoolean("privateMode", false));
         final CheckBox deny = checkbox(box, "OpenRouter: only use providers that don't store or train on my prompts (data_collection: deny)", prefs.getBoolean("denyDataCollection", true));
         final CheckBox web = checkbox(box, "Allow pictures from the web (image links in replies, Wikimedia Commons). Off = blocked", prefs.getBoolean("allowWebImages", true));   // v1.0.11: on by default (https only, safe search on)
         box.addView(dialogTextSmall("Honest note: with a cloud model, what you type or say is sent to OpenRouter and the model's provider to get an answer. "
-                + (Features.PRIVATE_MODE ? "Only the on-device model (or Private mode) keeps everything on the phone. Google's online voices and online speech recognition "
-                + "also send text or audio to Google; Private mode uses offline ones. "
+                + (Features.PRIVATE_MODE ? "Only the on-device model (or Private mode) keeps everything on the phone. speech recognition "
+                + "sends audio to your speech service. Spoken replies use the Studio Cloud Voice through the Source Cloud AI Bridge. "
                 : Features.LOCAL ? "Only the on-device model keeps your chat on the phone (Settings \u203A Choose model). "
-                + "Google's online voices and speech recognition send text or audio to Google. "
-                : "Google's online voices and speech recognition send text or audio to Google. "
+                + "Speech recognition sends audio to your speech service. Spoken replies use the Studio Cloud Voice through the Source Cloud AI Bridge. "
+                : "Speech recognition sends audio to your speech service. Spoken replies use the Studio Cloud Voice through the Source Cloud AI Bridge. "
                 + "A fully on-device, offline mode is coming in the next update. ")
                 + "The app has no analytics, ads or crash reporting."));
         section(box, "Allowed right now");
@@ -6133,7 +5479,6 @@ public class MainActivity extends Activity implements Reply.Host {
                     prefs.edit().putBoolean("privateMode", priv.isChecked()).putBoolean("denyDataCollection", deny.isChecked())
                             .putBoolean("allowWebImages", web.isChecked()).apply();
                     refreshPrivatePill();
-                    applyVoice();
                     if (turningOn && Models.firstLocal(this, true) == null) showThemed(themedDialog("Private mode").setView(dialogText("Private mode answers only with an on-device model, and none is downloaded yet. Add one in Settings \u203a Add a model (paste a Hugging Face .gguf link).")).setPositiveButton("OK", null));
                     else toast(priv.isChecked() ? "Private mode on" : "Saved");
                 })
@@ -6152,7 +5497,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
-        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voice", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
+        String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voices", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
                 "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
