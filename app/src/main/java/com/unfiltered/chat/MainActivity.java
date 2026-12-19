@@ -7567,7 +7567,14 @@ public class MainActivity extends Activity implements Reply.Host {
         String raw = "";
         try {
             File f = new File(getFilesDir(), DeletionAudit.FILE);
-            if (f.exists()) raw = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            if (f.exists()) {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = fis.read(buf)) > 0) bo.write(buf, 0, n);
+                    raw = new String(bo.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
         } catch (Exception ignored) {}
         List<DeletionAudit.Entry> entries = DeletionAudit.parse(raw);
         if (entries.isEmpty()) {
