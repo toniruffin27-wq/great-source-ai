@@ -118,6 +118,7 @@ final class LtmCore {
     static String appLabel(String app) {
         if (EcosystemPins.SEVZ.equals(app)) return "SEVZ";
         if (EcosystemPins.SOURCEBOTS.equals(app)) return "SourceBots";
+        if (EcosystemPins.SOURCEHUB.equals(app)) return "SourceHub";
         if (EcosystemPins.GSAI.equals(app) || app == null || app.isEmpty()) return "Great Source AI";
         return app;
     }

@@ -18,7 +18,7 @@ final class EcosystemPins {
 
     static final String CERT_SHARED = "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683";
     static final String CERT_SOURCEBOTS = "f449f737e0f64ec420e78c5b722640538e6855b3f8656b5958669f987cefcc18";
-    static final String SEVZ = "com.sourceai.sevz", GSAI = "com.unfiltered.chat", SOURCEBOTS = "com.sourcebots.app";
+    static final String SEVZ = "com.sourceai.sevz", GSAI = "com.unfiltered.chat", SOURCEBOTS = "com.sourcebots.app", SOURCEHUB = "com.source.hub";
     static final String AUTH_ACTION = "com.sourceai.action.ECOSYSTEM_AUTH";
     static final String AUTH_DESCRIPTOR = "com.sourceai.sevz.IEcosystemAuth";
     static final String AUTH_PERMISSION = "com.sourceai.permission.ECOSYSTEM_AUTH";
@@ -26,7 +26,7 @@ final class EcosystemPins {
     static final Map<String, String> PINNED;
     static {
         Map<String, String> m = new HashMap<>();
-        m.put(SEVZ, CERT_SHARED); m.put(GSAI, CERT_SHARED); m.put(SOURCEBOTS, CERT_SOURCEBOTS);
+        m.put(SEVZ, CERT_SHARED); m.put(GSAI, CERT_SHARED); m.put(SOURCEHUB, CERT_SHARED); m.put(SOURCEBOTS, CERT_SOURCEBOTS);
         PINNED = Collections.unmodifiableMap(m);
     }
 

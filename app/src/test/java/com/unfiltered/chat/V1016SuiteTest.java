@@ -83,6 +83,9 @@ public class V1016SuiteTest {
     @Test public void ecosystemPinsAndEventsWork() {
         assertTrue(EcosystemPins.pinned(EcosystemPins.SEVZ, EcosystemPins.CERT_SHARED));
         assertTrue(EcosystemPins.pinned(EcosystemPins.GSAI, EcosystemPins.CERT_SHARED));
+        assertTrue(EcosystemPins.pinned(EcosystemPins.SOURCEHUB, EcosystemPins.CERT_SHARED));
+        assertTrue(EcosystemPins.sameKey(EcosystemPins.GSAI, EcosystemPins.SOURCEHUB));
+        assertTrue(EcosystemEvents.APPS.contains(EcosystemPins.SOURCEHUB));
         assertTrue(EcosystemPins.pinned(EcosystemPins.SOURCEBOTS, EcosystemPins.CERT_SHARED));
         assertTrue(EcosystemPins.pinned(EcosystemPins.SOURCEBOTS, EcosystemPins.CERT_SOURCEBOTS));
         assertFalse(EcosystemPins.pinned(EcosystemPins.SEVZ, "deadbeef"));

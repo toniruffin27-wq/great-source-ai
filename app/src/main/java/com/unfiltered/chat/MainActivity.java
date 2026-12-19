@@ -169,6 +169,7 @@ public class MainActivity extends Activity implements Reply.Host {
     public static final String ACTION_SEND_TO_GSAI = "com.unfiltered.chat.action.SEND_TO_GSAI";
     private static final String[][] GSAI_TRUSTED = {
             {"com.sourceai.sevz", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
+            {"com.source.hub", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
             {"com.sourcebots.app", "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683"},
             {"com.sourcebots.app", "f449f737e0f64ec420e78c5b722640538e6855b3f8656b5958669f987cefcc18"}};
     private String bridgeText;

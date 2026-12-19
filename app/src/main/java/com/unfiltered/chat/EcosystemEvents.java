@@ -33,7 +33,7 @@ final class EcosystemEvents {
 
     enum Type { MEMORY_FACT, TURN_UPDATED, ATTACHMENT_PARSED, ITEM_DELETED, STATUS, HANDOFF }
 
-    static final List<String> APPS = Collections.unmodifiableList(Arrays.asList(EcosystemPins.SEVZ, EcosystemPins.SOURCEBOTS, EcosystemPins.GSAI));
+    static final List<String> APPS = Collections.unmodifiableList(Arrays.asList(EcosystemPins.SEVZ, EcosystemPins.SOURCEBOTS, EcosystemPins.GSAI, EcosystemPins.SOURCEHUB));
 
     static List<String> targets(String self) { List<String> l = new ArrayList<>(APPS); l.remove(self); return l; }
 
