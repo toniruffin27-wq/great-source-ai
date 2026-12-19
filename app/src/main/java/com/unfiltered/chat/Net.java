@@ -41,7 +41,9 @@ public final class Net {
         c.setReadTimeout(readTimeoutMs);
         c.setRequestProperty("Connection", "keep-alive");
         c.setRequestProperty("User-Agent", "GreatSourceAI/1.0.7 (Android; personal)");
-        if (key != null && !key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);
+        if (SourceCloudBridge.isBridgeUrl(url)) {   // v1.0.19: zero-paste Source Cloud AI Bridge
+            c.setRequestProperty(SourceCloudBridge.CLIENT_HEADER, SourceCloudBridge.CLIENT_VALUE);
+        } else if (key != null && !key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);
         if (url.contains("openrouter.ai")) {
             c.setRequestProperty("X-Title", "Great Source AI");
         }

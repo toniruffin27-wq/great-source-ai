@@ -100,20 +100,25 @@ public class MainActivity extends Activity implements Reply.Host {
     // ---- defaults (kept from v3.1+) ----
     static final String DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
     static final int PRESET_VERSION = 1;
-    static final String DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
+    static final String DEFAULT_MODEL = SourceCloudBridge.DEFAULT_MODEL;   // v1.0.19: GPT-4o Mini via the Source Cloud AI Bridge
     static final String SMART_FREE = "auto/smartest-free";
-    static final String[] MODEL_SLUGS = {
-            SMART_FREE,
-            "nvidia/nemotron-3-ultra-550b-a55b:free",
-            "google/gemma-4-31b-it:free",
-            "thinkingmachines/inkling-2-small:free",
-            "cognitivecomputations/dolphin-mistral-24b-venice-edition"};
-    static final String[] MODEL_LABELS = {
-            "Smartest free (auto-picks the strongest live free model, falls back on errors)",
-            "nvidia/nemotron-3-ultra-550b-a55b:free (free)",
-            "google/gemma-4-31b-it:free (free)",
-            "thinkingmachines/inkling-2-small:free (free)",
-            "cognitivecomputations/dolphin-mistral-24b-venice-edition (paid, needs credits)"};
+    // v1.0.19: one-tap list = 7 live-verified Source Cloud bridge models + 19 One AI API Key models (no typing, no install).
+    static final String[] MODEL_SLUGS = concat(SourceCloudBridge.BRIDGE_MODELS, SourceCloudBridge.ONEAI_UNCENSORED, SourceCloudBridge.ONEAI_ALL);
+    static final String[] MODEL_LABELS = buildModelLabels();
+
+    static String[] concat(String[]... parts) {
+        List<String> o = new ArrayList<>();
+        for (String[] p : parts) o.addAll(Arrays.asList(p));
+        return o.toArray(new String[0]);
+    }
+
+    static String[] buildModelLabels() {
+        List<String> o = new ArrayList<>(Arrays.asList(SourceCloudBridge.BRIDGE_LABELS));
+        for (String m : SourceCloudBridge.ONEAI_UNCENSORED) o.add("One AI API Key \u2014 Uncensored \u2014 " + m);
+        for (String m : SourceCloudBridge.ONEAI_ALL) o.add("One AI API Key \u2014 All Models \u2014 " + m);
+        return o.toArray(new String[0]);
+    }
+
     static final String DEFAULT_SYSTEM = "You are a direct, candid assistant.";
     /** v4.5 persona, always placed before the user's own system prompt (which is kept and follows it). */
     static final String PERSONA =
@@ -304,17 +309,17 @@ public class MainActivity extends Activity implements Reply.Host {
         if (chosen == null || chosen.isEmpty() || RetiredVendor.isChatModel(chosen)) chosen = DEFAULT_MODEL;
         if (NetPolicy.privateMode()) { String l = Models.firstLocal(this, true); if (l == null) l = Models.firstLocal(this, false); return l != null ? l : "local/none"; }   // Private mode: on-device only
         if (!Features.LOCAL && LocalLlm.isLocal(chosen)) chosen = SMART_FREE;
+        if (SourceCloudBridge.RETIRED_DEFAULTS.contains(chosen) && !SMART_FREE.equals(chosen)) return DEFAULT_MODEL;
         if (!SMART_FREE.equals(chosen)) return chosen;
         List<String> r = rankedFree;
-        return r != null && !r.isEmpty() ? r.get(0) : "nvidia/nemotron-3-ultra-550b-a55b:free";
+        return r != null && !r.isEmpty() ? r.get(0) : DEFAULT_MODEL;
     }
 
     /** One fallback free model different from the one that just failed, or null. */
     private String fallbackFor(String failed) {
         if (!onOpenRouter()) return null;
         List<String> pool = new ArrayList<>();
-        if (rankedFree != null) pool.addAll(rankedFree);
-        for (String m : MODEL_SLUGS) if (m.endsWith(":free") && !pool.contains(m)) pool.add(m);
+        for (String m : MODEL_SLUGS) if (SourceCloudBridge.isBridgeModel(m) && !pool.contains(m)) pool.add(m);   // v1.0.19: only live Source Cloud models
         for (String m : pool) if (!m.equals(failed)) return m;
         return null;
     }
@@ -516,6 +521,12 @@ public class MainActivity extends Activity implements Reply.Host {
         // v4.8: the old built-in on-device model was removed; a saved choice of it (or any local model no longer listed) goes back to the default
         String cur = prefs.getString("model", "");
         if (LocalLlm.isLocal(cur) && LocalLlm.spec(this, cur) == null) ed.putString("model", DEFAULT_MODEL);
+        // v1.0.19: retired v1.0.18 defaults move to GPT-4o Mini on the Source Cloud AI Bridge (one time)
+        if (prefs.getInt("bridgeModelsVersion", 0) < 1) {
+            String m0 = prefs.getString("model", "");
+            if (!LocalLlm.isLocal(m0) && !SevBrain.isSevModel(m0)) ed.putString("model", SourceCloudBridge.migrateChoice(m0));
+            ed.putInt("bridgeModelsVersion", 1);
+        }
         if (prefs.getInt("voiceTune", 0) < 1) {
             if (prefs.contains("ttsRate") && prefs.getFloat("ttsRate", 1f) == 1f) ed.putFloat("ttsRate", DEFAULT_TTS_RATE);
             if (prefs.contains("ttsPitch") && prefs.getFloat("ttsPitch", 1f) == 1f) ed.putFloat("ttsPitch", DEFAULT_TTS_PITCH);
@@ -2313,8 +2324,10 @@ public class MainActivity extends Activity implements Reply.Host {
             if (dialogueActive && chat == dialogueChat) { dialogue.addNote(why); dialogueResume(); }
             return;
         }
-        final String base = prefs.getString("baseUrl", DEFAULT_BASE_URL);
-        final String key = prefs.getString("apiKey", "");
+        final SourceCloudBridge.Route route = SourceCloudBridge.route(model, prefs.getString("baseUrl", DEFAULT_BASE_URL),
+                prefs.getString("apiKey", ""), prefs.getString(SourceCloudBridge.ONEAI_PREF, ""));
+        final String base = route.bridge ? SourceCloudBridge.BRIDGE_URL : prefs.getString("baseUrl", DEFAULT_BASE_URL);
+        final String key = route.bearer == null ? "" : route.bearer;
         final String wireModel = model;
         final ChatStore.Chat owner = chat;
         final int end = target == null ? chat.messages.size() : chat.messages.indexOf(target);
@@ -2329,8 +2342,9 @@ public class MainActivity extends Activity implements Reply.Host {
             body = new JSONObject().put("model", sev ? SevBrain.WIRE_MODEL : wireModel).put("messages", msgs).put("stream", true);
             // v4.6 privacy: on OpenRouter only use providers that don't store or train on prompts
             if (sev) body.put("max_tokens", SevBrain.MAX_TOKENS);   // v1.0.8: leave room in Sev's 2048-token window
-            if (!local && !sev && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
+            if (!local && !sev && !route.bridge && !route.oneAiDirect && trimBase(base).contains("openrouter.ai") && prefs.getBoolean("denyDataCollection", true))
                 body.put("provider", new JSONObject().put("data_collection", "deny"));
+            if (route.bridge) SourceCloudBridge.tuneBridgeBody(body);
         } catch (Exception e) { addSystem("Could not build the request: " + errText(e), null); return; }
         if (BuildConfig.TEST_HOOKS) testLogRequest(model, body);
         final String oldText = target == null ? null : target.text;
@@ -2398,8 +2412,8 @@ public class MainActivity extends Activity implements Reply.Host {
                     full = s.run(SevBrain.COMPLETIONS_URL, null, body, sink);
                 } else if (local) full = runLocal(lspec, prepareForTablet(msgs, attName, false), s, sink);
                 else {
-                    if (Vision.anyImage(msgs) && onOpenRouter()) prepareOnlinePicture(body, msgs, model, base, attName, am);
-                    full = s.run(endpoint(base), key, body, sink);
+                    if (Vision.anyImage(msgs) && onOpenRouter() && !route.bridge) prepareOnlinePicture(body, msgs, model, base, attName, am);
+                    full = s.run(route.bridge || route.oneAiDirect ? route.url : endpoint(base), key, body, sink);
                 }
             } catch (Exception e) { err = e; }
             final String f = full; final Exception e = err;
@@ -2542,7 +2556,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     final String fb = forcedModel == null && !stopped && !local && !sev
                             && !(e instanceof NetPolicy.Blocked)
                             && !(e instanceof Net.HttpError && (((Net.HttpError) e).code == 401 || ((Net.HttpError) e).code == 402))
-                            && !(e instanceof UnknownHostException) && online && !isDailyLimit(e) ? fallbackFor(model) : null;
+                            && !(e instanceof UnknownHostException) && online && !isDailyLimit(e) && !SourceCloudBridge.isOneAiModel(model) ? fallbackFor(model) : null;
                     if (fb != null) {
                         if (target == null) {
                             owner.messages.remove(am);
@@ -2569,7 +2583,9 @@ public class MainActivity extends Activity implements Reply.Host {
                         if (chat == owner) renderAssistant(am, true);
                     }
                     store.save(owner);
+                    String oneAiMsg = e == null ? null : SourceCloudBridge.friendlyOneAiError(model, route.bridge, e.getMessage());
                     String msg = e instanceof SevDown ? SevBrain.START_SEV_MESSAGE
+                            : oneAiMsg != null ? oneAiMsg
                             : (e != null ? friendly(e) : "The model sent an empty reply. Try again or pick another model.");
                     if (BuildConfig.TEST_HOOKS && e != null) Log.i("GSAI-TEST", "error shown for " + e.getClass().getSimpleName() + ": " + (isDailyLimit(e) && !sevFallback ? CREDIT_LINE : msg));
                     if (e != null && isDailyLimit(e) && !sevFallback) {   // fallback off: keep the old credit line
@@ -2642,7 +2658,8 @@ public class MainActivity extends Activity implements Reply.Host {
     private String missingKeyFor(String model) {
         if (SevBrain.isSevModel(model) || LocalLlm.isLocal(model)) return null;
         if (NetPolicy.privateMode()) return "Private mode is on: only the on-device model can answer.";
-        return prefs.getString("apiKey", "").isEmpty() ? "No API key yet. Tap the gear icon to add one." : null;
+        // v1.0.19: with no custom key, chat goes through the Source Cloud AI Bridge automatically.
+        return null;
     }
 
     private String missingKeyNow() {
@@ -4866,7 +4883,38 @@ public class MainActivity extends Activity implements Reply.Host {
         if (Features.VOICES && !prefs.getString("gcloudKey", "").trim().isEmpty() && !prefs.getString("gcloudVoice", "").trim().isEmpty()) { gcloudSpeak(text, onDone, prefs.getString("gcloudVoice", "")); return; }
         if (neuralWanted()) { neuralSpeak(text, onDone); return; }   // v1.0.13: shared Source Voice (Kokoro-82M), falls back to the phone voice by itself
         if (cloudVoice()) { cloudSpeak(text, onDone, false); return; }
-        deviceSpeak(text, onDone);
+        studioOrDeviceSpeak(text, onDone);
+    }
+
+    /** v1.0.19: studio voice through the Source Cloud AI Bridge (/ai/voice-turn, reads the reply word for word); phone voice if it fails. */
+    private void studioOrDeviceSpeak(final String rawText, final Runnable onDone) {
+        if (NetPolicy.privateMode()) { deviceSpeak(rawText, onDone); return; }
+        final String text = VoiceText.clean(rawText);
+        if (text.isEmpty()) { if (onDone != null) onDone.run(); return; }
+        final int token = speakToken;
+        new Thread(() -> {
+            byte[] audio = null;
+            try {
+                String clip = text.length() > 3000 ? text.substring(0, 3000) : text;
+                audio = SourceCloudBridge.voiceBytes(Net.text("POST", SourceCloudBridge.VOICE_URL, null, SourceCloudBridge.voiceBody(clip, "coral")));
+                if (audio.length < 200) audio = null;
+            } catch (Exception ignored) {}
+            final byte[] a = audio;
+            ui.post(() -> {
+                if (token != speakToken) return;
+                if (a == null) { final String remaining = text; deviceSpeak(remaining, onDone); return; }
+                try {
+                    File out = new File(getCacheDir(), "studio-speech.mp3");
+                    ChatStore.write(out, a);
+                    if (player != null) { try { player.release(); } catch (Exception ignored) {} }
+                    player = new MediaPlayer();
+                    player.setDataSource(out.getAbsolutePath());
+                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
+                    player.prepare();
+                    player.start();
+                } catch (Exception e) { deviceSpeak(text, onDone); }
+            });
+        }, "studio-voice").start();
     }
 
     // ---------------- v1.0.13 Source Voice (shared with Sevz and SourceBots) ----------------
@@ -4882,7 +4930,10 @@ public class MainActivity extends Activity implements Reply.Host {
         final int token = speakToken;
         neural.speak(clean, neuralVoiceId(), SourceVoice.speedFromRate(prefs.getFloat("ttsRate", DEFAULT_TTS_RATE)), new NeuralVoice.Callback() {
             @Override public void finished() { if (token == speakToken && onDone != null) onDone.run(); }
-            @Override public void fallback(String remaining) { if (token == speakToken && !isFinishing()) deviceSpeak(remaining, onDone); }
+            @Override public void fallback(String remaining) {
+                // v1.0.19: studio voice via the Source Cloud AI Bridge, then the automatic phone-voice fallback
+                if (token == speakToken && !isFinishing()) studioOrDeviceSpeak(remaining, onDone);
+            }
         });
     }
 
@@ -5662,7 +5713,11 @@ public class MainActivity extends Activity implements Reply.Host {
         box.setPadding(dp(20), dp(0), dp(20), dp(0));
 
         section(box, "Connection");
-        final EditText key = field(box, "API key", prefs.getString("apiKey", ""), true);
+        final EditText key = field(box, "API key (optional override)", prefs.getString("apiKey", ""), true);
+        box.addView(dialogTextSmall(prefs.getString("apiKey", "").trim().isEmpty()
+                ? SourceCloudBridge.CONNECTED + ". Chat, AI tools, pictures and studio voice are ready."
+                : "Using the API key saved here. Clear it to go back to: " + SourceCloudBridge.CONNECTED + "."));
+        final EditText oneAiKey = field(box, "One AI API Key (optional, only for One AI API Key models)", prefs.getString(SourceCloudBridge.ONEAI_PREF, ""), true);
         final EditText url = field(box, "Base URL (OpenAI-compatible)", prefs.getString("baseUrl", DEFAULT_BASE_URL), false);
         // Chat and Pictures model selectors (each with Add / Delete). Paid cloud video was removed 5 Dec 2026.
         final EditText model = modelSelector(box, "Chat", prefs.getString("model", DEFAULT_MODEL), DEFAULT_MODEL);
@@ -5809,6 +5864,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     if (bUrl.isEmpty() || RetiredVendor.isBaseUrl(bUrl)) bUrl = DEFAULT_BASE_URL;
                     prefs.edit()
                             .putString("apiKey", key.getText().toString().trim())
+                            .putString(SourceCloudBridge.ONEAI_PREF, oneAiKey.getText().toString().trim())
                             .putString("baseUrl", bUrl)
                             .putString("model", chatModel)
                             .putString("system", sys.getText().toString())
@@ -6162,7 +6218,7 @@ public class MainActivity extends Activity implements Reply.Host {
         }));
     }
 
-    private static final String[] SECRET_PREFS = {"apiKey", "imageApiKey", "elevenKey", "gcloudKey", "cfApiToken", "cfAccountId"};
+    private static final String[] SECRET_PREFS = {"apiKey", "oneAiKey", "imageApiKey", "elevenKey", "gcloudKey", "cfApiToken", "cfAccountId"};
     private static boolean isSecretPrefName(String k) {
         if (k == null) return false;
         if (k.equals(RetiredVendor.leftoverKeyPref())) return true;
@@ -6832,6 +6888,13 @@ public class MainActivity extends Activity implements Reply.Host {
         if (no != null) throw new Exception(no);
         Drawn d = new Drawn();
         String fluxErr = null;
+        try {   // v1.0.19: FLUX.1 schnell through the Source Cloud AI Bridge, no pasting
+                byte[] b = SourceCloudBridge.imagineBytes(Net.text("POST", SourceCloudBridge.IMAGINE_URL, null, SourceCloudBridge.imagineBody(FluxPictures.enhance(prompt, true))));
+                if (b == null || BitmapFactory.decodeByteArray(b, 0, b.length) == null) throw new Exception("could not decode picture");
+                d.data = b; d.ext = (b.length > 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8) ? "jpg" : "png"; d.mime = "jpg".equals(d.ext) ? "image/jpeg" : "image/png";
+                d.how = "FLUX schnell (Source Cloud AI Bridge)";
+                return d;
+        } catch (Exception ex) { fluxErr = "Source Cloud pictures: " + errText(ex); }
         if (FluxPictures.hasCreds(this)) {
             try {
                 FluxPictures.Result r = FluxPictures.generate(this, prompt, true);
@@ -6932,7 +6995,6 @@ public class MainActivity extends Activity implements Reply.Host {
         }
         final String prompt = r.prompt;
         if (ClipMaker.adult(prompt)) { addSystem(ClipMaker.ADULT_REFUSAL, null); return; }
-        if (!FluxPictures.hasCreds(this)) { addSystem(FluxPictures.MISSING_CREDS, null); return; }
         if (NetPolicy.privateMode()) { addSystem("Private mode is on, so picture creation is paused.", null); return; }
         showThemed(themedDialog("Make an animated clip?")
                 .setView(dialogText("Prompt: " + prompt + "\n\nDraws " + ClipMaker.PICTURES + " FLUX.1 schnell pictures (1024×1024, Cloudflare Workers AI free tier), then animates them here on the tablet: slow zoom and pan with 1-second crossfades, 8 seconds, 30 fps, no sound. Saved to Movies/GreatSourceAI.\n\nThis is an animated clip made from pictures, not true AI video."))
@@ -6960,11 +7022,11 @@ public class MainActivity extends Activity implements Reply.Host {
                         final int k = i + 1;
                         ui.post(() -> pending.setText("Drawing picture " + k + " of " + ClipMaker.PICTURES + " for your clip…"));
                         try {
-                            FluxPictures.Result fr = FluxPictures.generate(this, prompt, true);
+                            Drawn fr = drawPicture(prompt);   // v1.0.19: Source Cloud AI Bridge FLUX first
                             Bitmap bm = ClipMaker.square(fr.data);
                             if (bm == null) throw new Exception("picture didn't decode");
                             pics.add(bm);
-                            try { FluxPictures.saveOriginal(this, fr.data, fr.fileName, fr.mime); } catch (Exception ignored) {}
+                            try { FluxPictures.saveOriginal(this, fr.data, store.mediaFile(store.newMediaName("." + fr.ext)).getName(), fr.mime); } catch (Exception ignored) {}
                         } catch (Exception ex) { picErrs.add(errText(ex)); }
                     }
                 }

@@ -67,6 +67,8 @@ public final class NetPolicy {
         }
         l.add("127.0.0.1 (Sev's brain on this tablet)");
         l.add("openrouter.ai");
+        l.add(SourceCloudBridge.BRIDGE_HOST + " (Source Cloud AI Bridge, no pasting needed)");
+        if (hasKey(p, SourceCloudBridge.ONEAI_PREF)) l.add(SourceCloudBridge.ONEAI_HOST + " (One AI API Key set)");
         for (String k : new String[]{"baseUrl", "imageBaseUrl"}) {
             String h = host(p.getString(k, ""));
             if (!h.isEmpty() && !l.contains(h)) l.add(h + " (your " + k + ")");
@@ -104,6 +106,8 @@ public final class NetPolicy {
         if (privateMode()) return "Private mode";
         SharedPreferences p = prefs();
         if (h.equals("openrouter.ai")) return null;
+        if (h.equals(SourceCloudBridge.BRIDGE_HOST)) return null;   // v1.0.19
+        if (h.equals(SourceCloudBridge.ONEAI_HOST)) return hasKey(p, SourceCloudBridge.ONEAI_PREF) ? null : "no One AI API Key";
         for (String k : new String[]{"baseUrl", "imageBaseUrl"}) if (h.equals(host(p.getString(k, "")))) return null;
         if (h.equals("api.elevenlabs.io")) return hasKey(p, "elevenKey") ? null : "no ElevenLabs key";
         if (h.equals("texttospeech.googleapis.com")) return hasKey(p, "gcloudKey") ? null : "no Google Cloud key";

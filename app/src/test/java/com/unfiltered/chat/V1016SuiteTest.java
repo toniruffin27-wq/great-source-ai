@@ -64,11 +64,11 @@ public class V1016SuiteTest {
     }
 
     @Test public void releaseInfoMatchesBuildGradle() throws Exception {
-        assertEquals("1.0.18", ReleaseInfo.VERSION);
-        assertEquals(34, ReleaseInfo.CODE);
+        assertEquals("1.0.19", ReleaseInfo.VERSION);
+        assertEquals(35, ReleaseInfo.CODE);
         String g = readStr("app/build.gradle");
-        assertTrue(g.contains("versionCode 34"));
-        assertTrue(g.contains("versionName '1.0.18'"));
+        assertTrue(g.contains("versionCode 35"));
+        assertTrue(g.contains("versionName '1.0.19'"));
     }
 
     @Test public void manifestHasEcosystemAndMultiWindow() throws Exception {
