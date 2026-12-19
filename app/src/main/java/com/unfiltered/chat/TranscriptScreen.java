@@ -48,7 +48,7 @@ final class TranscriptScreen extends FrameLayout {
     TranscriptScreen(Context c, Theme th, float dens, Host host) {
         super(c);
         this.th = th; this.host = host;
-        setBackground(new Backdrop(th, Backdrop.Kind.PLAIN, dens, null));
+        setBackground(new Backdrop(th, Backdrop.Kind.PLAIN, dens, null).setMotion(c.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("bgAnim", true)));
         setClickable(true);
         setFocusable(true);
         LinearLayout col = new LinearLayout(c);

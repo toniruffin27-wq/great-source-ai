@@ -41,6 +41,7 @@ public class CelestialView extends View {
     private final android.graphics.Path moonClip = new android.graphics.Path();
 
     private final Sacred.Art flower, metatron, hexagram, seed, hexSmall;
+    private final SacredGeometry sacred;   // v1.0.17 classic Source: counter-rotating metallic gold Sri Yantra + tetrahedrons
     private final float[] sx, sy, sr, sph, ssp;
     private final boolean geo;
 
@@ -59,6 +60,7 @@ public class CelestialView extends View {
         hexagram = new Sacred.Art(Sacred.Kind.HEXAGRAM, night ? 0.16f : 0.20f, Sacred.Place.CENTER, 1f, dens, 1.1f, night ? 0xC8D0E0 : 0xB8860B);
         seed = new Sacred.Art(Sacred.Kind.SEED_OF_LIFE, night ? 0.11f : 0.14f, Sacred.Place.CENTER, 1f, dens, 0.9f, gold);
         hexSmall = new Sacred.Art(Sacred.Kind.HEXAGRAM, night ? 0.12f : 0.16f, Sacred.Place.CENTER, 1f, dens, 0.9f, gold);
+        sacred = new SacredGeometry(dens);
         line.setStyle(Paint.Style.STROKE);
         Random r = new Random(1618);
         int n = night ? 90 : 0;   // fewer / subtler than Sevz so text stays readable
@@ -100,18 +102,16 @@ public class CelestialView extends View {
         }
         fill.setShader(sky); fill.setAlpha(255);
         c.drawRect(0, 0, w, h, fill);
-        if (night) {   // v1.0.15 Part 9: soft light-peach horizon at the bottom (same as the lock screen)
-            if (peachGlow == null || glowH != h) { glowH = h; peachGlow = new LinearGradient(0, h * (1f - LuxeTokens.GLOW_HEIGHT), 0, h, LuxeTokens.PEACH_SOFT & 0x00FFFFFF, LuxeTokens.nightGlowColor(), Shader.TileMode.CLAMP); }
-            fill.setShader(peachGlow);
-            c.drawRect(0, h * (1f - LuxeTokens.GLOW_HEIGHT), w, h, fill);
-        }
         fill.setShader(null);
 
         float m = Math.min(w, h);
         float ox = w * 0.82f, oy = h * 0.14f;
         if (night) drawNight(c, w, h, m, ox, oy, t); else drawDay(c, w, h, m, ox, oy, t);
-        if (geo) drawGeometry(c, w, h, m, ox, oy, t);
-        if (move) postInvalidateDelayed(50); // ~20 fps; decorative sky, keeps pulse/twinkle
+        if (geo) {
+            sacred.drawAll(c, w, h, t, 104);   // v1.0.17
+            drawGeometry(c, w, h, m, ox, oy, t);
+        }
+        if (move) postInvalidateOnAnimation(); // vsync: smooth 60/120 Hz on the Tab S11
     }
 
     private void drawDay(Canvas c, int w, int h, float m, float ox, float oy, float t) {

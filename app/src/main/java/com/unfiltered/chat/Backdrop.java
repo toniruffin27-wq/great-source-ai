@@ -10,6 +10,7 @@ import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 
 import java.util.Random;
 
@@ -25,9 +26,22 @@ public class Backdrop extends Drawable {
     private final float density;
     private final MotifSet motifs;
     private Bitmap cache;
+    // v1.0.17 classic Source: live counter-rotating metallic gold Sri Yantra + tetrahedrons on every page
+    private final SacredGeometry sacred;
+    private final long t0 = SystemClock.uptimeMillis();
+    private boolean motion = true;
+    private final Runnable tick = new Runnable() { @Override public void run() { invalidateSelf(); } };
 
     public Backdrop(Theme t, Kind kind, float density, MotifSet motifs) {
         this.t = t; this.kind = kind; this.density = density; this.motifs = motifs;
+        this.sacred = new SacredGeometry(density);
+    }
+
+    /** Follows the "Moving background" setting; off draws one still frame. */
+    public Backdrop setMotion(boolean on) { motion = on; return this; }
+
+    private boolean systemMotionAllowed() {
+        return android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled();
     }
 
     @Override protected void onBoundsChange(Rect b) { super.onBoundsChange(b); }
@@ -44,11 +58,6 @@ public class Backdrop extends Drawable {
         c.drawRect(0, 0, w, h, p);
         p.setShader(new RadialGradient(w * 0.9f, h * 0.75f, r * 0.55f, t.hazeB, 0x00000000, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, p);
-        if (t.night) {   // v1.0.15 Part 9: soft light peach at the bottom of the gradient on every screen (night keeps its colours)
-            float top = h * (1f - LuxeTokens.GLOW_HEIGHT);
-            p.setShader(new LinearGradient(0, top, 0, h, LuxeTokens.PEACH_SOFT & 0x00FFFFFF, LuxeTokens.nightGlowColor(), Shader.TileMode.CLAMP));
-            c.drawRect(0, top, w, h, p);
-        }
         p.setShader(null);
         Random rnd = new Random(20261114L);
         int stars = (int) (w * (long) h / ((t.night ? 520 : 900) * density * density));   // v4.5: denser night sky
@@ -65,13 +74,9 @@ public class Backdrop extends Drawable {
             p.setColor((alpha << 24) | (base & 0xFFFFFF));
             c.drawCircle(x, y, size, p);
         }
-        Rect full = new Rect(0, 0, w, h);
         if (kind == Kind.CHAT) {
-            draw(c, full, new Sacred.Art(Sacred.Kind.FLOWER_OF_LIFE, t.geoAlpha, Sacred.Place.CENTER, 0.80f, density, 1f, t.lineRgb));
-            draw(c, full, new Sacred.Art(Sacred.Kind.METATRON, t.geoAlpha, Sacred.Place.TOP_RIGHT, 0.30f, density, 0.8f, t.lineRgb));
             if (motifs != null) motifs.drawChat(c, w, h, stroke(t.motifAlpha), density);
         } else if (kind == Kind.LOCK) {
-            draw(c, full, new Sacred.Art(Sacred.Kind.SRI_YANTRA, t.lockAlpha, Sacred.Place.CENTER, 0.96f, density, 1.2f, t.lineRgb));
             if (motifs != null) motifs.drawLock(c, w, h, stroke(t.motifAlpha * 1.4f), density);
         }
     }
@@ -92,6 +97,22 @@ public class Backdrop extends Drawable {
         if (b.width() <= 0 || b.height() <= 0) return;
         if (cache == null || cache.getWidth() != b.width() || cache.getHeight() != b.height()) render(b.width(), b.height());
         canvas.drawBitmap(cache, b.left, b.top, null);
+        // v1.0.17: rotating metallic gold Sri Yantra + tetrahedrons drawn live (vsync, 60/120 Hz)
+        boolean move = motion && systemMotionAllowed();
+        float sec = move ? (SystemClock.uptimeMillis() - t0) / 1000f : 3f;
+        canvas.save();
+        canvas.translate(b.left, b.top);
+        canvas.clipRect(0, 0, b.width(), b.height());
+        sacred.drawAll(canvas, b.width(), b.height(), sec, kind == Kind.LOCK ? 120 : 96);
+        canvas.restore();
+        unscheduleSelf(tick);
+        if (move && isVisible()) scheduleSelf(tick, SystemClock.uptimeMillis() + 8);
+    }
+
+    @Override public boolean setVisible(boolean visible, boolean restart) {
+        boolean changed = super.setVisible(visible, restart);
+        if (visible) invalidateSelf(); else unscheduleSelf(tick);
+        return changed;
     }
 
     @Override public void setAlpha(int alpha) {}

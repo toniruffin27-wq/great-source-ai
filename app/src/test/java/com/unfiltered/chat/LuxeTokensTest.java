@@ -4,18 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LuxeTokensTest {
-    @Test public void unifiedBoldGradientEndsInWarmPeach() {
-        assertEquals(0xFF0D2B6B, LuxeTokens.UNIFIED_DAY_STOPS[0]);
-        assertEquals(0xFF1B4FBF, LuxeTokens.UNIFIED_DAY_STOPS[1]);
-        assertEquals(0xFF4B8DF0, LuxeTokens.UNIFIED_DAY_STOPS[2]);
-        assertEquals(0xFF8EC0FA, LuxeTokens.UNIFIED_DAY_STOPS[3]);
-        assertEquals(0xFFFAF7F2, LuxeTokens.UNIFIED_DAY_STOPS[4]);
-        assertEquals(0xFFFFAD7A, LuxeTokens.UNIFIED_DAY_STOPS[5]);
-        assertEquals(0xFFFF945E, LuxeTokens.UNIFIED_DAY_STOPS[6]);
+    @Test public void classicMatteGradientStops() {
+        assertArrayEquals(new int[]{0xFFB8D9F2, 0xFFD3E7F7, 0xFFF7F3EA, 0xFFEFE1BD, 0xFFF8DFC9, 0xFFF3C4A2, 0xFFE8A882}, LuxeTokens.CLASSIC_STOPS);
+        assertArrayEquals(new float[]{0f, 0.15f, 0.30f, 0.48f, 0.66f, 0.83f, 1f}, LuxeTokens.CLASSIC_POSITIONS, 0f);
         assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.PEACH_SOFT));
-        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.PEACH_BOLD));
-        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.UNIFIED_DAY_STOPS[LuxeTokens.UNIFIED_DAY_STOPS.length - 1]));
-        assertFalse(LuxeTokens.isSoftPeach(LuxeTokens.UNIFIED_DAY_STOPS[0]));
+        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.PEACH_DEEP));
+        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.CLASSIC_STOPS[LuxeTokens.CLASSIC_STOPS.length - 1]));
+        assertFalse(LuxeTokens.isSoftPeach(LuxeTokens.CLASSIC_STOPS[0]));
         assertFalse(LuxeTokens.isSoftPeach(0xFF3D2A22));
     }
     @Test public void nightGlowIsTranslucentPeach() {

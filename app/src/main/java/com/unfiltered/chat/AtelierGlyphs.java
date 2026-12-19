@@ -17,8 +17,8 @@ final class AtelierGlyphs {
     enum Kind { QUILL, FOLIO, COMPASS, SPARK, ARCHIVE }
 
     static Drawable duotone(Kind kind, boolean night, float density) {
-        int primary = night ? LuxeTokens.GOLD_RICH : LuxeTokens.BLUE_DEEP;
-        int secondary = night ? 0x668EC0FA : 0x55E8B949;
+        int primary = LuxeTokens.GOLD_MATTE_DEEP;   // v1.0.17 matte gold duotone
+        int secondary = 0x66D4AF5A;
         return new GlyphDrawable(kind, primary, secondary, density);
     }
 

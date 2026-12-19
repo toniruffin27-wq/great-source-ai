@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- v1.0.16 unified bold color grade + rich metallic gold trim (#E8B949 / #D49B2A). -->
-    <color name="plasma_fill">#E60D2B6B</color>
-    <color name="plasma_fill_deep">#F0081940</color>
-    <color name="plasma_stroke">#E8B949</color>
-    <color name="plasma_stroke_soft">#FFF2B2</color>
-    <color name="plasma_glow">#66E8B949</color>
-    <color name="plasma_glow_outer">#33D49B2A</color>
-    <color name="plasma_text">#FAF7F2</color>
-    <color name="plasma_text_dim">#D9E4F5</color>
+    <!-- v1.0.17 classic medium-pastel matte surfaces + matte gold trim (#D4AF5A / #C69D45). -->
+    <color name="plasma_fill">#F2F7F3EA</color>
+    <color name="plasma_fill_deep">#F2EFE1BD</color>
+    <color name="plasma_stroke">#D4AF5A</color>
+    <color name="plasma_stroke_soft">#E6CB86</color>
+    <color name="plasma_glow">#66D4AF5A</color>
+    <color name="plasma_glow_outer">#33C69D45</color>
+    <color name="plasma_text">#231C14</color>
+    <color name="plasma_text_dim">#5B4C38</color>
     <color name="plasma_danger">#FF8A80</color>
     <dimen name="plasma_radius">20dp</dimen>
     <dimen name="plasma_stroke">1.4dp</dimen>

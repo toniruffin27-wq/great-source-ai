@@ -57,7 +57,7 @@ public class DialogueScreen extends LinearLayout {
         this.dens = dens; this.ui = ui;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F0050A18"), c("#F00B1230")});
+        GradientDrawable bg = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c("#F2F7F3EA"), c("#F2EFE1BD")});
         bg.setStroke(dp(1), Color.argb(170, 212, 175, 55));
         setBackground(bg);
         setPadding(dp(8), dp(4), dp(8), dp(4));

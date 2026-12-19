@@ -41,15 +41,15 @@ final class StyleTokens {
     static float radius(float requestedDp) { return Math.max(R_MIN, requestedDp); }
 
     // ---------- 4K metallic gold trim ----------
-    static final String[] GOLD_STOPS_HEX = {"#FFF2B2", "#E8B949", "#D49B2A", "#8F6B24"};
-    static final int[] GOLD_STOPS = {0xFFFFF2B2, 0xFFE8B949, 0xFFD49B2A, 0xFF8F6B24};
+    static final String[] GOLD_STOPS_HEX = {"#E6CB86", "#D4AF5A", "#C69D45", "#8F6E2E"};   // v1.0.17 matte gold
+    static final int[] GOLD_STOPS = {0xFFE6CB86, 0xFFD4AF5A, 0xFFC69D45, 0xFF8F6E2E};
     static final float[] GOLD_POSITIONS = {0f, 0.35f, 0.7f, 1f};
     /** Fill for gold buttons (light to deep, same family as the trim). */
-    static final int[] GOLD_FILL = {0xFFFFF2B2, 0xFFE8B949, 0xFFD49B2A};
+    static final int[] GOLD_FILL = {0xFFE6CB86, 0xFFD4AF5A, 0xFFC69D45};
     static final float TRIM_MIN_DP = 1.25f, TRIM_MAX_DP = 1.5f, TRIM_DP = 1.4f, HAIRLINE_DP = 1.0f;
     /** Inner highlight line just inside the trim. */
     static final float HIGHLIGHT_DP = 0.6f;
-    static final int HIGHLIGHT = 0x8CFFF2B2;
+    static final int HIGHLIGHT = 0x66F3E3B8;   // soft matte highlight, no glossy glare
 
     /** Trim width (dp) for a requested stroke (dp): hairlines stay hairlines, everything else lands in 1.25-1.5 dp. */
     static float trimDp(float requestedDp) {

@@ -1,52 +1,46 @@
 package com.unfiltered.chat;
 
 /**
- * v1.0.16 unified bold color grade + Great Source AI serif editorial atelier tokens (pure Java, unit-tested).
- * Shared ecosystem gradient: deep blue (#0D2B6B -> #1B4FBF) -> luminous sky (#4B8DF0 -> #8EC0FA) -> off-white
- * (#FAF7F2) -> bold warm peach (#FFAD7A -> #FF945E), with rich metallic gold (#E8B949 / #D49B2A) accents woven through.
+ * v1.0.17 unified medium-pastel matte classic Source palette + Great Source AI editorial atelier tokens (pure Java, unit-tested).
+ * #B8D9F2 -> #D3E7F7 (top ~15% baby-blue band) -> #F7F3EA cream -> #EFE1BD matte gold -> #F8DFC9 -> #F3C4A2 -> #E8A882 peach,
+ * with matte gold #D4AF5A / #C69D45 accents. No dark blue.
  */
 final class LuxeTokens {
     private LuxeTokens() {}
 
-    // ---------- unified bold color grade ----------
-    static final int BLUE_DEEP = 0xFF0D2B6B;
-    static final int BLUE_ROYAL = 0xFF1B4FBF;
-    static final int SKY_LUMINOUS = 0xFF4B8DF0;
-    static final int SKY_LIGHT = 0xFF8EC0FA;
-    static final int OFF_WHITE = 0xFFFAF7F2;
-    static final int PEACH_WARM = 0xFFFFAD7A;
-    static final int PEACH_BOLD = 0xFFFF945E;
-    static final int GOLD_RICH = 0xFFE8B949;
-    static final int GOLD_ANTIQUE = 0xFFD49B2A;
+    // ---------- v1.0.17 unified medium-pastel matte classic Source palette (all four Source apps) ----------
+    static final int BABY_BLUE = 0xFFB8D9F2;
+    static final int BABY_BLUE_SOFT = 0xFFD3E7F7;
+    static final int CREAM = 0xFFF7F3EA;
+    static final int MATTE_GOLD_BAND = 0xFFEFE1BD;
+    static final int PEACH_VERY_LIGHT = 0xFFF8DFC9;
+    static final int PEACH_MEDIUM = 0xFFF3C4A2;
+    static final int PEACH_DEEP = 0xFFE8A882;
+    static final int GOLD_MATTE = 0xFFD4AF5A;
+    static final int GOLD_MATTE_DEEP = 0xFFC69D45;
 
-    /** Unified bold day gradient: deep blue -> royal -> luminous sky -> off-white -> bold warm peach. */
-    static final int[] UNIFIED_DAY_STOPS = {
-            BLUE_DEEP, BLUE_ROYAL, SKY_LUMINOUS, SKY_LIGHT, OFF_WHITE, PEACH_WARM, PEACH_BOLD
+    /** Classic gradient: baby blue top band -> cream -> matte gold -> light-to-deeper matte peach. */
+    static final int[] CLASSIC_STOPS = {
+            BABY_BLUE, BABY_BLUE_SOFT, CREAM, MATTE_GOLD_BAND, PEACH_VERY_LIGHT, PEACH_MEDIUM, PEACH_DEEP
     };
-    static final float[] UNIFIED_DAY_POSITIONS = {0f, 0.16f, 0.34f, 0.50f, 0.66f, 0.84f, 1f};
-
-    /** Unified bold night gradient: midnight royal blue -> deep blue -> luminous mist -> warm peach horizon. */
-    static final int[] UNIFIED_NIGHT_STOPS = {
-            0xFF081940, BLUE_DEEP, BLUE_ROYAL, 0xFF3359A8, 0xFF7B5C62, 0xFFD47C52
-    };
-    static final float[] UNIFIED_NIGHT_POSITIONS = {0f, 0.20f, 0.42f, 0.62f, 0.82f, 1f};
+    static final float[] CLASSIC_POSITIONS = {0f, 0.15f, 0.30f, 0.48f, 0.66f, 0.83f, 1f};
 
     /** Warm peach used at the bottom horizon of every gradient. */
-    static final int PEACH_SOFT = PEACH_WARM;
+    static final int PEACH_SOFT = PEACH_VERY_LIGHT;
     static final int PEACH_LIGHT = 0xFFFFD0B0;
     /** Night horizon glow: warm peach at this alpha (0-255) rising from the bottom edge. */
     static final int NIGHT_GLOW_ALPHA = 0x66;
     /** Fraction of the height the horizon glow covers, measured from the bottom. */
     static final float GLOW_HEIGHT = 0.36f;
-    static final int GOLD = GOLD_ANTIQUE, GOLD_LIGHT = GOLD_RICH, GOLD_DEEP = 0xFF8F6B24;
+    static final int GOLD = GOLD_MATTE_DEEP, GOLD_LIGHT = GOLD_MATTE, GOLD_DEEP = 0xFF8F6B24;
     static final int DANGER = 0xFFC0503A;
 
-    static int nightGlowColor() { return (NIGHT_GLOW_ALPHA << 24) | (PEACH_BOLD & 0xFFFFFF); }
+    static int nightGlowColor() { return (NIGHT_GLOW_ALPHA << 24) | (PEACH_DEEP & 0xFFFFFF); }
 
     /** True for warm peach tones (red high, green mid, blue lowest). */
     static boolean isSoftPeach(int argb) {
         int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
-        return r >= 0xF0 && g >= 0x88 && g < r && b >= 0x50 && b < g;
+        return r >= 0xE0 && g >= 0x88 && g < r && b >= 0x50 && b < g;
     }
 
     // ---------- type (sp) and spacing (dp) for the Tab S11 ----------

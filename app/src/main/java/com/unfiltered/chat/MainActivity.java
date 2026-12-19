@@ -376,7 +376,7 @@ public class MainActivity extends Activity implements Reply.Host {
         applyHighRefresh();   // v1.0.16 Tab S11: up to 120 Hz
         getWindow().setBackgroundDrawable(new ColorDrawable(th.baseTop));
         getWindow().setStatusBarColor(th.statusBar);
-        getWindow().setNavigationBarColor(th.night ? c("#0A0A0C") : c("#FAD6A0"));
+        getWindow().setNavigationBarColor(c("#E8A882"));   // v1.0.17 classic deeper matte peach bottom
         if (Build.VERSION.SDK_INT >= 23) {
             int flags = th.lightStatusIcons ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : 0;
             if (Build.VERSION.SDK_INT >= 26 && !th.night) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -1477,7 +1477,7 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout lv = new LinearLayout(this);
         lv.setOrientation(LinearLayout.VERTICAL);
         lv.setGravity(Gravity.CENTER);
-        lv.setBackground(new Backdrop(th, Backdrop.Kind.LOCK, dens, new AkkadianMotifs()));
+        lv.setBackground(new Backdrop(th, Backdrop.Kind.LOCK, dens, new AkkadianMotifs()).setMotion(prefs.getBoolean("bgAnim", true)));
         lv.setClickable(true); // swallow touches so the chat beneath can't be used
         lv.setFocusable(true);
         lv.setPadding(dp(32), dp(40), dp(32), dp(40));
@@ -1518,7 +1518,7 @@ public class MainActivity extends Activity implements Reply.Host {
         codeInput.setLetterSpacing(0.35f);
         codeInput.setSingleLine(true);
         codeInput.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance()); // setSingleLine resets masking
-        codeInput.setBackground(rounded(th.night ? c("#E60A0F24") : c("#F2FFFFFF"), th.fieldStroke, StyleTokens.R_INPUT));
+        codeInput.setBackground(rounded(c("#F2F7F3EA"), th.fieldStroke, StyleTokens.R_INPUT));
         codeInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         codeInput.setOnEditorActionListener((v, a, e) -> { tryUnlock(); return true; });
         sub.setLabelFor(codeInput.getId());
@@ -3733,7 +3733,7 @@ public class MainActivity extends Activity implements Reply.Host {
         final Page pg = new Page(b.title, this::closePage);
         pg.onDismiss = b.onDismiss;
         FrameLayout host = new FrameLayout(this);
-        host.setBackground(new Backdrop(th, Backdrop.Kind.PLAIN, dens, null));   // the same peach sky as the chat
+        host.setBackground(new Backdrop(th, Backdrop.Kind.PLAIN, dens, null).setMotion(prefs.getBoolean("bgAnim", true)));   // the same peach sky as the chat
         host.setClickable(true);       // nothing under the page can be tapped
         host.setFocusable(true);
         LinearLayout col = new LinearLayout(this);

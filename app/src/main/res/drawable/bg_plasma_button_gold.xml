@@ -18,7 +18,7 @@
         <shape android:shape="rectangle">
             <corners android:radius="20dp" />
             <stroke android:width="@dimen/plasma_stroke" android:color="@color/plasma_stroke" />
-            <gradient android:angle="270" android:startColor="#FFF2B2" android:centerColor="#E6BE68" android:endColor="#C89B3C" />
+            <gradient android:angle="270" android:startColor="#E6CB86" android:centerColor="#D4AF5A" android:endColor="#C69D45" />
         </shape>
     </item>
 </layer-list>
