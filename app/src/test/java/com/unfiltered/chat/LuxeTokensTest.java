@@ -5,18 +5,18 @@ import static org.junit.Assert.*;
 
 public class LuxeTokensTest {
     @Test public void classicMatteGradientStops() {
-        assertArrayEquals(new int[]{0xFFB8D9F2, 0xFFD3E7F7, 0xFFF7F3EA, 0xFFEFE1BD, 0xFFF8DFC9, 0xFFF3C4A2, 0xFFE8A882}, LuxeTokens.CLASSIC_STOPS);
-        assertArrayEquals(new float[]{0f, 0.15f, 0.30f, 0.48f, 0.66f, 0.83f, 1f}, LuxeTokens.CLASSIC_POSITIONS, 0f);
+        assertArrayEquals(new int[]{0xFFD6B874, 0xFFDFC68E, 0xFFE7BF9C, 0xFFDC9E74, 0xFFC97B50, 0xFFAE5B35}, LuxeTokens.CLASSIC_STOPS);
+        assertArrayEquals(new float[]{0f, 0.22f, 0.42f, 0.62f, 0.82f, 1f}, LuxeTokens.CLASSIC_POSITIONS, 0f);
         assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.PEACH_SOFT));
-        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.PEACH_DEEP));
-        assertTrue(LuxeTokens.isSoftPeach(LuxeTokens.CLASSIC_STOPS[LuxeTokens.CLASSIC_STOPS.length - 1]));
+        assertEquals(0xFFC97B50, LuxeTokens.PEACH_DEEP);
+        assertEquals(0xFFAE5B35, LuxeTokens.CLASSIC_STOPS[LuxeTokens.CLASSIC_STOPS.length - 1]);
         assertFalse(LuxeTokens.isSoftPeach(LuxeTokens.CLASSIC_STOPS[0]));
         assertFalse(LuxeTokens.isSoftPeach(0xFF3D2A22));
     }
     @Test public void nightGlowIsTranslucentPeach() {
         int g = LuxeTokens.nightGlowColor();
         assertEquals(LuxeTokens.NIGHT_GLOW_ALPHA, (g >>> 24));
-        assertTrue(LuxeTokens.isSoftPeach(g | 0xFF000000));
+        assertEquals(LuxeTokens.PEACH_DEEP & 0xFFFFFF, g & 0xFFFFFF);
         assertTrue(LuxeTokens.GLOW_HEIGHT > 0.2f && LuxeTokens.GLOW_HEIGHT < 0.5f);
     }
     @Test public void tabletLayout() {

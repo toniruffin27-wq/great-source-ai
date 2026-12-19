@@ -1,32 +1,34 @@
 package com.unfiltered.chat;
 
 /**
- * v1.0.17 unified medium-pastel matte classic Source palette + Great Source AI editorial atelier tokens (pure Java, unit-tested).
- * #B8D9F2 -> #D3E7F7 (top ~15% baby-blue band) -> #F7F3EA cream -> #EFE1BD matte gold -> #F8DFC9 -> #F3C4A2 -> #E8A882 peach,
- * with matte gold #D4AF5A / #C69D45 accents. No dark blue.
+ * v1.0.18 final approved v7 velvety matte gold-to-dark-peach classic Source palette + Great Source AI editorial atelier tokens (pure Java, unit-tested).
+ * #D6B874 -> #DFC68E -> #E7BF9C -> #DC9E74 -> #C97B50 -> #AE5B35, zero blue,
+ * with engraved fine-line gold #7D5512 / #A47620 / #E2BE62.
  */
 final class LuxeTokens {
     private LuxeTokens() {}
 
-    // ---------- v1.0.17 unified medium-pastel matte classic Source palette (all four Source apps) ----------
-    static final int BABY_BLUE = 0xFFB8D9F2;
-    static final int BABY_BLUE_SOFT = 0xFFD3E7F7;
-    static final int CREAM = 0xFFF7F3EA;
-    static final int MATTE_GOLD_BAND = 0xFFEFE1BD;
-    static final int PEACH_VERY_LIGHT = 0xFFF8DFC9;
-    static final int PEACH_MEDIUM = 0xFFF3C4A2;
-    static final int PEACH_DEEP = 0xFFE8A882;
-    static final int GOLD_MATTE = 0xFFD4AF5A;
-    static final int GOLD_MATTE_DEEP = 0xFFC69D45;
+    // ---------- v1.0.18 final approved v7 velvety matte gold-to-dark-peach classic Source palette (all four Source apps) ----------
+    static final int GOLD_TOP = 0xFFD6B874;
+    static final int CHAMPAGNE = 0xFFDFC68E;
+    static final int PEACH_LIGHT_MATTE = 0xFFE7BF9C;
+    static final int PEACH_MEDIUM = 0xFFDC9E74;
+    static final int PEACH_DEEP = 0xFFC97B50;
+    static final int PEACH_DARK = 0xFFAE5B35;
+    static final int ENGRAVED_DEEP = 0xFF7D5512;
+    static final int ENGRAVED_MAIN = 0xFFA47620;
+    static final int ENGRAVED_HIGHLIGHT = 0xFFE2BE62;
+    static final int GOLD_MATTE = ENGRAVED_MAIN;
+    static final int GOLD_MATTE_DEEP = ENGRAVED_DEEP;
 
-    /** Classic gradient: baby blue top band -> cream -> matte gold -> light-to-deeper matte peach. */
+    /** v7 gradient: velvety matte gold top -> champagne -> light-to-dark matte peach. */
     static final int[] CLASSIC_STOPS = {
-            BABY_BLUE, BABY_BLUE_SOFT, CREAM, MATTE_GOLD_BAND, PEACH_VERY_LIGHT, PEACH_MEDIUM, PEACH_DEEP
+            GOLD_TOP, CHAMPAGNE, PEACH_LIGHT_MATTE, PEACH_MEDIUM, PEACH_DEEP, PEACH_DARK
     };
-    static final float[] CLASSIC_POSITIONS = {0f, 0.15f, 0.30f, 0.48f, 0.66f, 0.83f, 1f};
+    static final float[] CLASSIC_POSITIONS = {0f, 0.22f, 0.42f, 0.62f, 0.82f, 1f};
 
     /** Warm peach used at the bottom horizon of every gradient. */
-    static final int PEACH_SOFT = PEACH_VERY_LIGHT;
+    static final int PEACH_SOFT = PEACH_LIGHT_MATTE;
     static final int PEACH_LIGHT = 0xFFFFD0B0;
     /** Night horizon glow: warm peach at this alpha (0-255) rising from the bottom edge. */
     static final int NIGHT_GLOW_ALPHA = 0x66;

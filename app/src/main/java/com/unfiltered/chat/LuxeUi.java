@@ -20,7 +20,7 @@ final class LuxeUi {
 
     static GradientDrawable card(Context c, Theme th) {
         GradientDrawable g = new GoldTrim(GradientDrawable.Orientation.TOP_BOTTOM,
-                th.night ? new int[]{0xD90B1A40, 0xE6010208} : new int[]{0xEBFFFDF8, 0xE6F7EEDA});
+                th.night ? new int[]{0xD9DFC68E, 0xE6E7BF9C} : new int[]{0xEBFFFDF8, 0xE6F7EEDA});
         g.setCornerRadius(dp(c, StyleTokens.R_CARD));
         g.setStroke(dp(c, 1), th.fieldStroke);
         return g;

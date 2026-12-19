@@ -41,11 +41,11 @@ final class StyleTokens {
     static float radius(float requestedDp) { return Math.max(R_MIN, requestedDp); }
 
     // ---------- 4K metallic gold trim ----------
-    static final String[] GOLD_STOPS_HEX = {"#E6CB86", "#D4AF5A", "#C69D45", "#8F6E2E"};   // v1.0.17 matte gold
-    static final int[] GOLD_STOPS = {0xFFE6CB86, 0xFFD4AF5A, 0xFFC69D45, 0xFF8F6E2E};
+    static final String[] GOLD_STOPS_HEX = {"#E2BE62", "#C9A24E", "#A47620", "#7D5512"};   // v1.0.17 matte gold
+    static final int[] GOLD_STOPS = {0xFFE2BE62, 0xFFC9A24E, 0xFFA47620, 0xFF7D5512};
     static final float[] GOLD_POSITIONS = {0f, 0.35f, 0.7f, 1f};
     /** Fill for gold buttons (light to deep, same family as the trim). */
-    static final int[] GOLD_FILL = {0xFFE6CB86, 0xFFD4AF5A, 0xFFC69D45};
+    static final int[] GOLD_FILL = {0xFFE2BE62, 0xFFC9A24E, 0xFFA47620};
     static final float TRIM_MIN_DP = 1.25f, TRIM_MAX_DP = 1.5f, TRIM_DP = 1.4f, HAIRLINE_DP = 1.0f;
     /** Inner highlight line just inside the trim. */
     static final float HIGHLIGHT_DP = 0.6f;

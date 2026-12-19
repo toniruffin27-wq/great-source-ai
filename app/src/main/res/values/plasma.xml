@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- v1.0.17 classic medium-pastel matte surfaces + matte gold trim (#D4AF5A / #C69D45). -->
-    <color name="plasma_fill">#F2F7F3EA</color>
-    <color name="plasma_fill_deep">#F2EFE1BD</color>
-    <color name="plasma_stroke">#D4AF5A</color>
-    <color name="plasma_stroke_soft">#E6CB86</color>
-    <color name="plasma_glow">#66D4AF5A</color>
-    <color name="plasma_glow_outer">#33C69D45</color>
+    <!-- v1.0.17 classic medium-pastel matte surfaces + matte gold trim (#A47620 / #7D5512). -->
+    <color name="plasma_fill">#F2E7BF9C</color>
+    <color name="plasma_fill_deep">#F2DFC68E</color>
+    <color name="plasma_stroke">#A47620</color>
+    <color name="plasma_stroke_soft">#E2BE62</color>
+    <color name="plasma_glow">#66A47620</color>
+    <color name="plasma_glow_outer">#337D5512</color>
     <color name="plasma_text">#231C14</color>
     <color name="plasma_text_dim">#5B4C38</color>
     <color name="plasma_danger">#FF8A80</color>

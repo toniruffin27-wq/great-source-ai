@@ -35,7 +35,7 @@ public class StyleTokensTest {
         assertEquals(22f, StyleTokens.radius(22), 0);
     }
     @Test public void goldTrim() {
-        assertArrayEquals(new String[]{"#E6CB86", "#D4AF5A", "#C69D45", "#8F6E2E"}, StyleTokens.GOLD_STOPS_HEX);
+        assertArrayEquals(new String[]{"#E2BE62", "#C9A24E", "#A47620", "#7D5512"}, StyleTokens.GOLD_STOPS_HEX);
         for (int i = 0; i < 4; i++) assertEquals((int) Long.parseLong("FF" + StyleTokens.GOLD_STOPS_HEX[i].substring(1), 16), StyleTokens.GOLD_STOPS[i]);
         assertEquals(StyleTokens.GOLD_STOPS.length, StyleTokens.GOLD_POSITIONS.length);
         assertEquals(0f, StyleTokens.trimDp(0), 0);
@@ -55,17 +55,17 @@ public class StyleTokensTest {
         for (String f : new String[]{"MainActivity.java", "Reply.java", "SourceSuiteUi.java", "DialogueScreen.java"})
             assertFalse(f, src(A + f).contains("new GradientDrawable("));
         String px = src("app/src/main/res/values/plasma.xml");
-        assertTrue(px.contains("<color name=\"plasma_stroke\">#D4AF5A</color>"));
+        assertTrue(px.contains("<color name=\"plasma_stroke\">#A47620</color>"));
         assertTrue(src("app/src/main/res/drawable/bg_plasma_button.xml").contains("22dp"));
         String gt = src(A + "GoldTrim.java");
         assertTrue(gt.contains("ANTI_ALIAS_FLAG") && gt.contains("StyleTokens.GOLD_STOPS") && gt.contains("HIGHLIGHT"));
     }
     @Test public void classicMattePaletteApplied() throws Exception {
         String t = src(A + "Theme.java");
-        for (String hex : new String[]{"#B8D9F2", "#D3E7F7", "#F7F3EA", "#EFE1BD", "#F8DFC9", "#F3C4A2", "#E8A882", "#D4AF5A", "#C69D45"})
+        for (String hex : new String[]{"#D6B874", "#DFC68E", "0xFFE7BF9C", "#DC9E74", "#C97B50", "#AE5B35", "#A47620", "#7D5512"})
             assertTrue(hex, t.contains(hex));
         for (String dark : new String[]{"#0D2B6B", "#1B4FBF", "#081940"}) assertFalse(dark, t.contains(dark));
-        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name=\"plasma_fill\">#F2F7F3EA</color>"));
+        assertTrue(src("app/src/main/res/values/plasma.xml").contains("<color name=\"plasma_fill\">#F2E7BF9C</color>"));
     }
     @Test public void safetyFiltersStillThere() throws Exception {
         assertTrue(Files.exists(res(A + "MediaSafety.java")));

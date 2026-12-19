@@ -106,11 +106,9 @@ public class CelestialView extends View {
 
         float m = Math.min(w, h);
         float ox = w * 0.82f, oy = h * 0.14f;
-        if (night) drawNight(c, w, h, m, ox, oy, t); else drawDay(c, w, h, m, ox, oy, t);
-        if (geo) {
-            sacred.drawAll(c, w, h, t, 104);   // v1.0.17
-            drawGeometry(c, w, h, m, ox, oy, t);
-        }
+        // v1.0.18 v7: crisp STATIC engraved gold sacred geometry only (no rotation, no sun/moon overlay on the symbols)
+        if (geo) sacred.drawAll(c, w, h, 0f, 170);
+        else if (night) drawNight(c, w, h, m, ox, oy, t); else drawDay(c, w, h, m, ox, oy, t);
         if (move) postInvalidateOnAnimation(); // vsync: smooth 60/120 Hz on the Tab S11
     }
 

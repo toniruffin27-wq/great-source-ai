@@ -98,15 +98,14 @@ public class Backdrop extends Drawable {
         if (cache == null || cache.getWidth() != b.width() || cache.getHeight() != b.height()) render(b.width(), b.height());
         canvas.drawBitmap(cache, b.left, b.top, null);
         // v1.0.17: rotating metallic gold Sri Yantra + tetrahedrons drawn live (vsync, 60/120 Hz)
-        boolean move = motion && systemMotionAllowed();
-        float sec = move ? (SystemClock.uptimeMillis() - t0) / 1000f : 3f;
+        // v1.0.18 v7: the engraved gold symbols are static, so no animation ticks are scheduled
+        float sec = 0f;
         canvas.save();
         canvas.translate(b.left, b.top);
         canvas.clipRect(0, 0, b.width(), b.height());
-        sacred.drawAll(canvas, b.width(), b.height(), sec, kind == Kind.LOCK ? 120 : 96);
+        sacred.drawAll(canvas, b.width(), b.height(), sec, kind == Kind.LOCK ? 190 : 165);
         canvas.restore();
-        unscheduleSelf(tick);
-        if (move && isVisible()) scheduleSelf(tick, SystemClock.uptimeMillis() + 8);
+
     }
 
     @Override public boolean setVisible(boolean visible, boolean restart) {
