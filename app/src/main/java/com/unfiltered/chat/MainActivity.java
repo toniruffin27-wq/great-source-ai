@@ -117,6 +117,8 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     static final String DEFAULT_SYSTEM = "You are a direct, candid assistant.";
+    /** v1.0.21: natural back-and-forth conversation, continuous multi-turn follow-through, and Think Mode. Always on, zero setup. */
+    static final String CONVERSATION_FLOW = ConversationFlow.PROMPT;
     /** v4.5 persona, always placed before the user's own system prompt (which is kept and follows it). */
     static final String PERSONA =
             "You are MUI, the in-app AI of Great Source AI: a composed, quick-witted personal assistant in the spirit of Jarvis from Iron Man, candid and direct. "
@@ -2168,7 +2170,7 @@ public class MainActivity extends Activity implements Reply.Host {
         ContextTrim.Result trimmed = local ? ContextTrim.trim(turns, LocalLlm.PROMPT_BUDGET_CHARS - 2200, 1500, 2)
                 : ContextTrim.trim(turns, CLOUD_HISTORY_CHARS, CLOUD_SUMMARY_CHARS, 4);
         int startAt = trimmed.firstKept < idx.size() ? idx.get(trimmed.firstKept) : end;
-        StringBuilder full = new StringBuilder(PERSONA).append("\n\n");
+        StringBuilder full = new StringBuilder(PERSONA).append("\n\n").append(CONVERSATION_FLOW).append("\n\n");
         if (sys != null && !sys.trim().isEmpty()) full.append(sys.trim()).append("\n\n");
         full.append(nowLine()).append("\n\n");
         String mem = memoryOn() ? Memory.promptBlock(this) : "";   // v1.0.15: global Memory opt-in/opt-out
@@ -2433,6 +2435,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     OwnerRules.ActionResult ar = OwnerRules.stripFalseActions(got, perf);
                     if (!ar.blocked.isEmpty() && BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate B: blocked false action claims " + ar.blocked);
                     got = ar.text;
+                    got = ConversationFlow.cleanOpener(got);   // v1.0.21: drop scripted openers ("Certainly!", "As an AI...")
                     unverified = !OwnerRules.REFUSED.equals(got.trim()) && OwnerRules.hasUnverifiedFacts(got) && !willLookup;
                     if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate C: unverified=" + unverified);
                 }
@@ -3731,15 +3734,16 @@ public class MainActivity extends Activity implements Reply.Host {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = new TextView(this);
-        back.setText("\u2039");
-        back.setTextSize(28);
+        back.setText("\u2039  Back");   // v1.0.21: clearly labelled Back button on every page
+        back.setTextSize(17);
         back.setGravity(Gravity.CENTER);
         back.setTextColor(th.night ? c("#F3E2B3") : th.fieldText);
         back.setBackground(rounded(Color.TRANSPARENT, th.fieldStroke, 12));   // gold outline like the top-bar buttons
         back.setContentDescription("Back");
         back.setClickable(true);
         back.setOnClickListener(v -> { haptic(v); pg.dismiss(); });
-        bar.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        back.setPadding(dp(12), 0, dp(14), 0);
+        bar.addView(back, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
         TextView t = goldText(b.title, serifSC != null ? serifSC : Typeface.DEFAULT_BOLD, 24);
         t.setPadding(dp(12), 0, dp(8), 0);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -3748,7 +3752,8 @@ public class MainActivity extends Activity implements Reply.Host {
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(th.dialogBg, c(GOLD), 14));
+        card.setBackground(rounded(th.dialogBg, c(GOLD), 18));
+        card.setElevation(dp(6));   // v1.0.21: subtle executive card elevation, crisp hairline metallic gold trim
         card.setPadding(dp(2), dp(10), dp(2), dp(10));
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
         cp.topMargin = dp(8);
@@ -5064,7 +5069,508 @@ public class MainActivity extends Activity implements Reply.Host {
     // Settings
     // =====================================================================================
 
+
+    // =====================================================================================
+    // v1.0.21: Settings hub. Every Settings item is a tappable row that opens its own dedicated,
+    // interactive sub-page (full-screen page with a Back button). Changes save right away.
+    // The classic all-in-one Settings page (with Save / Cancel) stays available unchanged.
+    // =====================================================================================
+
     private void showSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), dp(8));
+        box.addView(dialogTextSmall(prefs.getString("apiKey", "").trim().isEmpty()
+                ? SourceCloudBridge.CONNECTED + ". Tap any item to open its own page."
+                : "Using the API key saved in Settings. Tap any item to open its own page."));
+        final List<View[]> rows = new ArrayList<>();   // {row, sectionHeader or null}
+        final List<View> headers = new ArrayList<>();
+        String lastSection = null;
+        View header = null;
+        for (final SettingsCatalog.Item it : SettingsCatalog.ALL) {
+            if (!it.section.equals(lastSection)) {
+                header = section(box, it.section);
+                headers.add(header);
+                lastSection = it.section;
+            }
+            LinearLayout row = settingsRow(it, header);
+            box.addView(row);
+            rows.add(new View[]{row, header});
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout srow = new LinearLayout(this);
+        srow.setOrientation(LinearLayout.HORIZONTAL);
+        srow.setGravity(Gravity.CENTER_VERTICAL);
+        srow.setPadding(dp(16), dp(4), dp(16), dp(6));
+        final EditText q = new EditText(this);
+        q.setHint("\uD83D\uDD0D Search settings");
+        q.setSingleLine(true);
+        q.setTextSize(15);
+        styleField(q);
+        q.setBackground(rounded(th.fieldBg, th.sidebarStroke, 16));
+        q.setPadding(dp(14), dp(10), dp(14), dp(10));
+        q.setContentDescription("Search settings");
+        srow.addView(q, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        outer.addView(srow);
+        outer.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        q.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                String t = s.toString();
+                java.util.Set<View> shown = new java.util.HashSet<>();
+                for (int i = 0; i < rows.size(); i++) {
+                    boolean m = SettingsCatalog.matches(SettingsCatalog.ALL[i], t);
+                    rows.get(i)[0].setVisibility(m ? View.VISIBLE : View.GONE);
+                    if (m) shown.add(rows.get(i)[1]);
+                }
+                for (View h : headers) {
+                    h.setVisibility(shown.contains(h) ? View.VISIBLE : View.GONE);
+                    ViewGroup par = (ViewGroup) h.getParent();
+                    int idx = par.indexOfChild(h);
+                    if (idx + 1 < par.getChildCount() && "sectionLine".equals(par.getChildAt(idx + 1).getTag()))
+                        par.getChildAt(idx + 1).setVisibility(shown.contains(h) ? View.VISIBLE : View.GONE);
+                }
+            }
+        });
+        showPage(page("Settings").setView(outer).fill());
+    }
+
+    private final Map<String, TextView> settingsSummaries = new HashMap<>();
+
+    private LinearLayout settingsRow(final SettingsCatalog.Item it, View header) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(12), dp(14), dp(12));
+        row.setBackground(rounded(th.pillBg, c(GOLD), 16));
+        row.setElevation(dp(2));   // v1.0.21: subtle executive card elevation
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription(it.title);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(this);
+        title.setText(it.title);
+        title.setTextSize(16);
+        title.setTextColor(th.dialogText);
+        title.setTypeface(SourceStyle.MEDIUM);
+        texts.addView(title);
+        TextView sum = new TextView(this);
+        sum.setTextSize(12.5f);
+        sum.setTextColor(th.night ? c("#C8C8C8") : th.hint);
+        sum.setText(settingsSummary(it.id));
+        settingsSummaries.put(it.id, sum);
+        texts.addView(sum);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView chev = new TextView(this);
+        chev.setText("\u203A");
+        chev.setTextSize(24);
+        chev.setTextColor(c("#7D5512"));
+        chev.setPadding(dp(10), 0, 0, 0);
+        row.addView(chev);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rp.topMargin = dp(4); rp.bottomMargin = dp(4);
+        row.setLayoutParams(rp);
+        row.setMinimumHeight(dp(56));
+        row.setOnClickListener(v -> { haptic(v); openSettingsItem(it.id); });
+        return row;
+    }
+
+    private void refreshSettingsSummaries() {
+        for (Map.Entry<String, TextView> e : settingsSummaries.entrySet()) {
+            TextView t = e.getValue();
+            if (t.isAttachedToWindow()) t.setText(settingsSummary(e.getKey()));
+        }
+    }
+
+    private String modelLabelFor(String slug) {
+        for (int i = 0; i < MODEL_SLUGS.length; i++) if (MODEL_SLUGS[i].equals(slug)) return MODEL_LABELS[i];
+        return slug;
+    }
+
+    private String onOff(boolean b) { return b ? "On" : "Off"; }
+
+    private String settingsSummary(String id) {
+        switch (id) {
+            case "connection_status": return prefs.getString("apiKey", "").trim().isEmpty() ? "Connected automatically (Source Cloud AI Bridge)" : "Using your saved API key";
+            case "api_key": return prefs.getString("apiKey", "").trim().isEmpty() ? "Not set (not needed)" : "Saved";
+            case "oneai_key": return prefs.getString(SourceCloudBridge.ONEAI_PREF, "").trim().isEmpty() ? "Not set" : "Saved";
+            case "base_url": return prefs.getString("baseUrl", DEFAULT_BASE_URL);
+            case "credits": return "Opens openrouter.ai in your browser";
+            case "chat_model": return modelLabelFor(resolveModel(prefs.getString("model", DEFAULT_MODEL)));
+            case "pictures_model": return prefs.getString("imageModel", DEFAULT_IMAGE_MODEL);
+            case "add_model": return "OpenRouter id or Hugging Face .gguf link";
+            case "delete_model": return Models.visible(this).size() + " models in your list";
+            case "local_think": return onOff(prefs.getBoolean("localThink", false));
+            case "response_style": { String s = prefs.getString("system", DEFAULT_SYSTEM).trim(); return s.isEmpty() ? "Default" : s; }
+            case "followups": return onOff(prefs.getBoolean("followups", true));
+            case "auto_read": return onOff(prefs.getBoolean("autoRead", false));
+            case "mui_control": return onOff(prefs.getBoolean("muiControl", true));
+            case "mui_secrets": return onOff(prefs.getBoolean("muiManageSecrets", true));
+            case "web_tools": return onOff(prefs.getBoolean("webTools", true));
+            case "accessibility": return "Android Accessibility settings";
+            case "sev_fallback": return onOff(prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
+            case "sev_always": return onOff(prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS));
+            case "memory": return Memory.all(this).size() + " remembered";
+            case "ltm": return ltm == null ? "" : ltm.count() + " kept";
+            case "privacy": return prefs.getBoolean("privateMode", false) ? "Private mode on" : "Private mode off";
+            case "audit": return "Every deletion, with time and outcome";
+            case "voices": return "Studio Cloud Voice: " + StudioVoice.label(prefs.getString(StudioVoice.PREF, StudioVoice.DEFAULT));
+            case "mic_mode": return continuousMic() ? "Continuous" : "Tap to talk";
+            case "pause": return String.format(Locale.US, "%.1f s", Math.max(1.5f, Math.min(6f, prefs.getFloat("pauseSec", 2.5f))));
+            case "barge_in": return onOff(prefs.getBoolean("bargeIn", true));
+            case "mute_beep": return prefs.getBoolean("muteBeep", true) ? "Hidden" : "Shown";
+            case "theme": return "night".equals(prefs.getString("theme", "night")) ? "Night" : "Day";
+            case "text_size": { float s = textScale(); for (int i = 0; i < TEXT_SCALES.length; i++) if (Math.abs(TEXT_SCALES[i] - s) < 0.01f) return TEXT_SCALE_NAMES[i]; return "Normal"; }
+            case "chat_color": return chat != null ? Accent.get(Accent.ofChat(chat)).label : Accent.get(Accent.DEFAULT).label;
+            case "bg_anim": return onOff(prefs.getBoolean("bgAnim", true));
+            case "lock": { int cur = prefs.getInt("lockTimeout", 0); for (int i = 0; i < LOCK_TIMEOUTS.length; i++) if (LOCK_TIMEOUTS[i] == cur) return LOCK_TIMEOUT_NAMES[i]; return LOCK_TIMEOUT_NAMES[0]; }
+            case "lock_now": return "Locks the app until your PIN";
+            case "image_base_url": return prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL);
+            case "image_api_key": return prefs.getString("imageApiKey", "").trim().isEmpty() ? "Blank (uses the API key)" : "Saved";
+            case "flux": return "Through the Source Cloud AI Bridge";
+            case "export": return "Save this chat as .txt / .md";
+            case "backup": return "Save chats & settings to a file";
+            case "restore": return "Load a backup file";
+            case "usage": return "Tokens and cost";
+            case "boot": return onOff(prefs.getBoolean("startOnBoot", false));
+            case "about": return "Version " + ReleaseInfo.VERSION;
+            case "all_in_one": return "The classic Settings list with Save / Cancel";
+        }
+        return "";
+    }
+
+    private LinearLayout subBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(4), dp(20), dp(12));
+        return box;
+    }
+
+    private Page showSubPage(String title, View box) {
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        return showPage(page(title).setView(sv).setOnDismissListener(d -> refreshSettingsSummaries()));
+    }
+
+    private void openSettingsItem(String id) {
+        SettingsCatalog.Item it = SettingsCatalog.find(id);
+        if (it == null) return;
+        switch (id) {
+            case "voices": showVoicePicker(); return;
+            case "memory": showMemory(); return;
+            case "ltm": showLongTermMemory(); return;
+            case "privacy": showPrivacy(); return;
+            case "audit": showDeletionAudit(); return;
+            case "usage": showUsage(); return;
+            case "about": showAbout(); return;
+            case "all_in_one": showSettingsAllInOne(); return;
+            case "chat_model": showModelChoicePage(it.title, true); return;
+            case "pictures_model": showModelChoicePage(it.title, false); return;
+            case "add_model": showAddModel(null); return;
+            case "delete_model": showDeleteModel(null, null); return;
+        }
+        LinearLayout box = subBox();
+        switch (id) {
+            case "connection_status": {
+                boolean custom = !prefs.getString("apiKey", "").trim().isEmpty();
+                box.addView(dialogText(custom ? "Using the API key saved in Settings." : SourceCloudBridge.CONNECTED + "."));
+                box.addView(dialogTextSmall("Chat (" + modelLabelFor(resolveModel(prefs.getString("model", DEFAULT_MODEL))) + "), AI tools, FLUX pictures and the Studio Cloud Voice all go through "
+                        + SourceCloudBridge.BRIDGE_HOST + ". No key pasting, no setup."));
+                smallButton(box, "Test the connection", v -> testBridgeConnection((Button) v));
+                final TextView res = dialogText("");
+                res.setTag("bridgeTestResult");
+                box.addView(res);
+                smallButton(box, "API key (optional override)\u2026", v -> openSettingsItem("api_key"));
+                break;
+            }
+            case "api_key":
+                textSettingPage(box, "Optional. Leave it blank to keep using the Source Cloud AI Bridge automatically.", "apiKey", "", true, null);
+                break;
+            case "oneai_key":
+                textSettingPage(box, "Only needed for One AI API Key models. Every Source Cloud model works without it.", SourceCloudBridge.ONEAI_PREF, "", true, null);
+                break;
+            case "base_url":
+                textSettingPage(box, "OpenAI-compatible base URL. Default: " + DEFAULT_BASE_URL, "baseUrl", DEFAULT_BASE_URL, false, DEFAULT_BASE_URL);
+                break;
+            case "image_base_url":
+                textSettingPage(box, "Base URL used for picture models.", "imageBaseUrl", DEFAULT_IMAGE_BASE_URL, false, DEFAULT_IMAGE_BASE_URL);
+                break;
+            case "image_api_key":
+                textSettingPage(box, "Blank = use the API key from Connection.", "imageApiKey", "", true, null);
+                break;
+            case "response_style": {
+                box.addView(dialogTextSmall("How MUI answers: tone, length, speed. MUI always keeps its warm, natural conversation style on top of this."));
+                final EditText sys = field(box, "Response style & custom instructions (how MUI answers: tone, length, speed)", prefs.getString("system", DEFAULT_SYSTEM), false);
+                sys.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                sys.setMinLines(3); sys.setMaxLines(10);
+                smallButton(box, "Save", v -> { prefs.edit().putString("system", sys.getText().toString()).apply(); toast("Saved"); });
+                smallButton(box, "Reset to default", v -> { sys.setText(DEFAULT_SYSTEM); prefs.edit().putString("system", DEFAULT_SYSTEM).apply(); toast("Reset"); });
+                break;
+            }
+            case "credits":
+                box.addView(dialogText("Adds $10 of OpenRouter credit on openrouter.ai, in your browser. The Source Cloud AI Bridge works without this."));
+                smallButton(box, "Add $10 OpenRouter credit (opens openrouter.ai in your browser)\u2026", v -> openCredits());
+                break;
+            case "accessibility":
+                box.addView(dialogText("Turn on Great Source AI in Android Accessibility, then MUI can use other apps with your confirm."));
+                smallButton(box, "Other apps (Accessibility)\u2026", v -> {
+                    toast("Turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm.");
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings \u2192 Accessibility and turn on Great Source AI"); }
+                });
+                break;
+            case "local_think": boolSettingPage(box, "On-device model: think step by step first (slower; shows Thoughts)", "localThink", false, null); break;
+            case "followups": boolSettingPage(box, "Suggest follow-up questions after replies", "followups", true, null); break;
+            case "auto_read": boolSettingPage(box, "Read every reply aloud automatically", "autoRead", false, null); break;
+            case "mui_control": boolSettingPage(box, "Let MUI control this app (hidden action tags, with confirms for delete/share/spend)", "muiControl", true, null); break;
+            case "mui_secrets": boolSettingPage(box, "Let MUI manage keys & passwords", "muiManageSecrets", true, null); break;
+            case "web_tools": boolSettingPage(box, "Web tools: MUI may search the whole web and read https pages (blocked in Private mode)", "webTools", true, null); break;
+            case "bg_anim": boolSettingPage(box, "Moving background (pulsing sun / shimmering moon). Off, or Android \u201CRemove animations\u201D, draws a still sky.", "bgAnim", true,
+                        () -> { if (sky != null) sky.setAllowMotion(prefs.getBoolean("bgAnim", true)); }); break;
+            case "boot": boolSettingPage(box, "Start the background runner after reboot (off by default; shows a notification)", "startOnBoot", false, null); break;
+            case "barge_in": boolSettingPage(box, "Open Dialogue: stop talking when I start speaking (barge-in)", "bargeIn", true, null); break;
+            case "sev_fallback":
+                box.addView(dialogTextSmall("When the free online limit runs out, or you are offline, Great Source can answer with Sev's brain running on this tablet (in Termux run: sh ~/sev/sev-start). The two apps stay separate. Replies are marked \u201CSev on tablet\u201D."));
+                boolSettingPage(box, "Use Sev's brain when the online limit runs out", SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK, null); break;
+            case "sev_always":
+                box.addView(dialogTextSmall("Chat model now: " + modelLabelFor(resolveModel(prefs.getString("model", DEFAULT_MODEL)))));
+                boolSettingPage(box, "Always use Sev's brain", SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS, null); break;
+            case "mute_beep": boolSettingPage(box, "Hide the mic restart beep (briefly mutes notification/system sounds)", "muteBeep", true, null); break;
+            case "mic_mode": {
+                box.addView(dialogTextSmall("Continuous keeps the mic open in Talk mode and Open Dialogue and only answers after you pause. "
+                        + "Tap to talk is the old behaviour (Talk mode sends at the first pause)."));
+                choiceRows(box, new String[]{"Continuous", "Tap to talk"}, continuousMic() ? 0 : 1,
+                        w -> prefs.edit().putString("micMode", w == 0 ? "continuous" : "tap").apply());
+                break;
+            }
+            case "pause": {
+                final float[] pauseS = {Math.max(1.5f, Math.min(6f, prefs.getFloat("pauseSec", 2.5f)))};
+                final TextView pauseL = dialogText("");
+                box.addView(pauseL);
+                SeekBar pauseBar = new SeekBar(this);
+                pauseBar.setMax(45);
+                pauseBar.setProgress(Math.round((pauseS[0] - 1.5f) * 10));
+                pauseBar.setProgressTintList(ColorStateList.valueOf(c(GOLD)));
+                pauseBar.setThumbTintList(ColorStateList.valueOf(c(GOLD)));
+                pauseBar.setProgressBackgroundTintList(ColorStateList.valueOf(th.night ? c("#99F3D27A") : c("#99A8842A")));
+                pauseL.setText(String.format(Locale.US, "Pause before answering: %.1f s", pauseS[0]));
+                pauseBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override public void onProgressChanged(SeekBar sb, int pr, boolean u) { pauseS[0] = 1.5f + pr / 10f; pauseL.setText(String.format(Locale.US, "Pause before answering: %.1f s", pauseS[0])); }
+                    @Override public void onStartTrackingTouch(SeekBar sb) {}
+                    @Override public void onStopTrackingTouch(SeekBar sb) { prefs.edit().putFloat("pauseSec", pauseS[0]).apply(); }
+                });
+                box.addView(pauseBar);
+                box.addView(dialogTextSmall("How long MUI waits after you stop speaking before it answers. Saved as soon as you let go."));
+                break;
+            }
+            case "theme": {
+                box.addView(dialogTextSmall("Day / Night applies right away. The approved v7 gold-to-peach look stays the same in both."));
+                final boolean night = "night".equals(prefs.getString("theme", "night"));
+                choiceRows(box, new String[]{"Day", "Night"}, night ? 1 : 0, w -> {
+                    boolean wantNight = w == 1;
+                    if (wantNight == "night".equals(prefs.getString("theme", "night"))) return;
+                    if (busy || videoRunning) { toast("Switch after the current reply finishes"); return; }
+                    if (NetPolicy.modelDownload) { toast("Switch after the model download finishes"); return; }
+                    prefs.edit().putString("theme", wantNight ? "night" : "light").apply();
+                    saveDraft();
+                    skipLockOnRecreate = true;
+                    recreate();
+                });
+                break;
+            }
+            case "text_size": {
+                int cur = 1; float cs = textScale();
+                for (int i = 0; i < TEXT_SCALES.length; i++) if (Math.abs(TEXT_SCALES[i] - cs) < 0.01f) cur = i;
+                choiceRows(box, TEXT_SCALE_NAMES, cur, w -> {
+                    if (Math.abs(TEXT_SCALES[w] - textScale()) < 0.01f) return;
+                    if (busy || videoRunning) { toast("Text size will apply after the current task"); return; }
+                    prefs.edit().putFloat("textScale", TEXT_SCALES[w]).apply();
+                    saveDraft();
+                    skipLockOnRecreate = true;
+                    recreate();
+                });
+                break;
+            }
+            case "lock": {
+                box.addView(dialogTextSmall("Your 0110 PIN is asked once when the app starts; switching apps, Home or screen-off never asks again."));
+                int cur = 0; int cl = prefs.getInt("lockTimeout", 0);
+                for (int i = 0; i < LOCK_TIMEOUTS.length; i++) if (LOCK_TIMEOUTS[i] == cl) cur = i;
+                choiceRows(box, LOCK_TIMEOUT_NAMES, cur, w -> prefs.edit().putInt("lockTimeout", LOCK_TIMEOUTS[w]).apply());
+                break;
+            }
+            case "chat_color": {
+                String[] labels = new String[Accent.ALL.length];
+                int cur = 0; String now = chat != null ? Accent.ofChat(chat) : Accent.DEFAULT;
+                for (int i = 0; i < Accent.ALL.length; i++) { labels[i] = Accent.ALL[i].label; if (Accent.ALL[i].id.equals(now)) cur = i; }
+                box.addView(dialogTextSmall("Your bubbles and the avatar in this chat."));
+                choiceRows(box, labels, cur, w -> { if (chat != null) { chat.accent = Accent.ALL[w].id; store.save(chat); } });
+                break;
+            }
+            case "lock_now":
+                box.addView(dialogText("Locks Great Source AI now. Enter your PIN to unlock."));
+                smallButton(box, "Lock now", v -> { while (!pages.isEmpty()) pages.get(pages.size() - 1).dismiss(); showLock(); });
+                break;
+            case "flux":
+                box.addView(dialogTextSmall("Draws a native 1024\u00D71024 picture with Cloudflare Workers AI FLUX.1 schnell. No upscaling. Uses the Workers AI free tier (Sev: resets daily at 00:00 UTC). Needs CF_ACCOUNT_ID and CF_API_TOKEN \u2014 not the OpenRouter key."));
+                final EditText cfAcct = field(box, "Cloudflare account ID (CF_ACCOUNT_ID)", prefs.getString("cfAccountId", ""), false);
+                final EditText cfTok = field(box, "Cloudflare API token (CF_API_TOKEN)", prefs.getString("cfApiToken", ""), true);
+                smallButton(box, "Save", v -> { prefs.edit().putString("cfAccountId", cfAcct.getText().toString().trim()).putString("cfApiToken", cfTok.getText().toString().trim()).apply(); toast("Saved"); });
+                box.addView(dialogTextSmall("Clips are free and made on this tablet only (5 Dec 2026): they animate pictures with a slow zoom and pan and 1-second crossfades. 8 seconds, 1024\u00D71024, no sound. Not true AI video. There is no paid cloud video path."));
+                break;
+            case "export": box.addView(dialogText("Save this chat as a .txt or .md file.")); smallButton(box, "Export this chat (.txt / .md)\u2026", v -> exportChat()); break;
+            case "backup": box.addView(dialogText("Save all chats and settings to one backup file.")); smallButton(box, "Back up chats & settings\u2026", v -> startBackup()); break;
+            case "restore": box.addView(dialogText("Load chats and settings from a backup file.")); smallButton(box, "Restore from a backup\u2026", v -> startRestore()); break;
+            default: return;
+        }
+        showSubPage(it.title, box);
+    }
+
+    private void textSettingPage(LinearLayout box, String note, final String key, String def, boolean password, final String blankFallback) {
+        box.addView(dialogTextSmall(note));
+        final EditText f = field(box, SettingsCatalog.find(keyToItem(key)).title, prefs.getString(key, def), password);
+        smallButton(box, "Save", v -> {
+            String t = f.getText().toString().trim();
+            if (t.isEmpty() && blankFallback != null) t = blankFallback;
+            if ("baseUrl".equals(key) && RetiredVendor.isBaseUrl(t)) t = DEFAULT_BASE_URL;
+            prefs.edit().putString(key, t).apply();
+            imagePriceCache = null;
+            refreshBrainPill();
+            toast("Saved");
+        });
+        if (password || blankFallback != null) smallButton(box, "Clear", v -> {
+            String t = blankFallback == null ? "" : blankFallback;
+            f.setText(t);
+            prefs.edit().putString(key, t).apply();
+            toast("Cleared");
+        });
+    }
+
+    private static String keyToItem(String key) {
+        if ("apiKey".equals(key)) return "api_key";
+        if (SourceCloudBridge.ONEAI_PREF.equals(key)) return "oneai_key";
+        if ("baseUrl".equals(key)) return "base_url";
+        if ("imageBaseUrl".equals(key)) return "image_base_url";
+        if ("imageApiKey".equals(key)) return "image_api_key";
+        return key;
+    }
+
+    private void boolSettingPage(LinearLayout box, String text, final String key, boolean def, final Runnable after) {
+        final CheckBox cb = checkbox(box, text, prefs.getBoolean(key, def));
+        cb.setTextSize(16);
+        cb.setPadding(dp(4), dp(12), dp(4), dp(12));
+        cb.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putBoolean(key, on).apply();
+            if (after != null) after.run();
+            refreshSettingsSummaries();
+        });
+        box.addView(dialogTextSmall("Saved as soon as you tap."));
+    }
+
+    /** Tappable single-choice rows; the chosen one is marked with a check and saved right away. */
+    private void choiceRows(LinearLayout box, final String[] labels, int current, final java.util.function.IntConsumer onPick) {
+        final TextView[] rows = new TextView[labels.length];
+        final int[] cur = {current};
+        for (int i = 0; i < labels.length; i++) {
+            final int w = i;
+            TextView row = new TextView(this);
+            row.setTextSize(16);
+            row.setTextColor(th.dialogText);
+            row.setPadding(dp(16), dp(14), dp(16), dp(14));
+            row.setBackground(rounded(th.pillBg, c(GOLD), 16));
+            row.setClickable(true);
+            row.setContentDescription(labels[i]);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(4); rp.bottomMargin = dp(4);
+            box.addView(row, rp);
+            rows[i] = row;
+            row.setOnClickListener(v -> {
+                haptic(v);
+                cur[0] = w;
+                for (int k = 0; k < rows.length; k++) rows[k].setText((k == cur[0] ? "\u2713  " : "     ") + labels[k]);
+                onPick.accept(w);
+                refreshSettingsSummaries();
+            });
+        }
+        for (int k = 0; k < rows.length; k++) rows[k].setText((k == cur[0] ? "\u2713  " : "     ") + labels[k]);
+    }
+
+    /** Chat / Pictures model: one tap picks and saves the model. Add / Delete stay available. */
+    private void showModelChoicePage(String title, final boolean chatKind) {
+        LinearLayout box = subBox();
+        final String key = chatKind ? "model" : "imageModel";
+        final String def = chatKind ? DEFAULT_MODEL : DEFAULT_IMAGE_MODEL;
+        String current = prefs.getString(key, def);
+        if (chatKind) current = resolveModel(current);
+        box.addView(dialogTextSmall(chatKind ? "Tap a model to use it for chat. It is saved right away." : "Tap a model to use it for pictures. It is saved right away."));
+        final List<String> slugs = new ArrayList<>(Arrays.asList(pickSlugs()));
+        final List<String> labels = new ArrayList<>(Arrays.asList(pickLabels()));
+        if (!chatKind && def != null && !def.isEmpty() && !slugs.contains(def)) { slugs.add(0, def); labels.add(0, def + " (default pictures model)"); }
+        final String cur = current;
+        final TextView[] rows = new TextView[slugs.size()];
+        for (int i = 0; i < slugs.size(); i++) {
+            final String sl = slugs.get(i);
+            final String lb = labels.get(i);
+            TextView row = new TextView(this);
+            row.setTextSize(15);
+            row.setTextColor(th.dialogText);
+            row.setPadding(dp(16), dp(14), dp(16), dp(14));
+            row.setBackground(rounded(th.pillBg, c(GOLD), 16));
+            row.setClickable(true);
+            row.setContentDescription("Model " + lb);
+            row.setText((sl.equals(cur) ? "\u2713  " : "     ") + lb);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(4); rp.bottomMargin = dp(4);
+            box.addView(row, rp);
+            rows[i] = row;
+            row.setOnClickListener(v -> {
+                haptic(v);
+                if (!chatKind && LocalLlm.isLocal(sl)) { toast("On-device models only chat. Pictures from an on-device model: not connected yet"); return; }
+                prefs.edit().putString(key, sl).apply();
+                for (int k = 0; k < rows.length; k++) rows[k].setText((slugs.get(k).equals(sl) ? "\u2713  " : "     ") + labels.get(k));
+                refreshBrainPill();
+                refreshSettingsSummaries();
+                if (chatKind && LocalLlm.isLocal(sl)) {
+                    LocalLlm.Spec sp = LocalLlm.spec(this, sl);
+                    if (sp != null && !LocalLlm.downloaded(this, sp)) confirmModelDownload(sp, true);
+                }
+                toast("Using " + lb);
+            });
+        }
+        LinearLayout brow = new LinearLayout(this);
+        brow.setOrientation(LinearLayout.HORIZONTAL);
+        box.addView(brow);
+        smallButton(brow, "Add a model\u2026", v -> showAddModel(null));
+        smallButton(brow, "Delete a model\u2026", v -> showDeleteModel(null, chatKind ? null : def));
+        showSubPage(title, box);
+    }
+
+    private void testBridgeConnection(final Button b) {
+        b.setEnabled(false);
+        b.setText("Testing\u2026");
+        new Thread(() -> {
+            String msg;
+            try {
+                JSONObject body = new JSONObject().put("model", SourceCloudBridge.DEFAULT_MODEL)
+                        .put("messages", new JSONArray().put(new JSONObject().put("role", "user").put("content", "Reply with OK")))
+                        .put("max_tokens", 5);
+                String r = Net.text("POST", SourceCloudBridge.CHAT_URL, null, body);
+                msg = r != null && r.contains("choices") ? "Connected: the Source Cloud AI Bridge answered." : "The bridge answered, but not with a chat reply.";
+            } catch (Exception e) { msg = "Couldn't reach the Source Cloud AI Bridge: " + errText(e); }
+            final String m = msg;
+            ui.post(() -> {
+                b.setEnabled(true);
+                b.setText("Test the connection");
+                ViewGroup root = (ViewGroup) b.getParent();
+                if (root != null) for (int i = 0; i < root.getChildCount(); i++) if ("bridgeTestResult".equals(root.getChildAt(i).getTag()) && root.getChildAt(i) instanceof TextView) ((TextView) root.getChildAt(i)).setText(m);
+            });
+        }, "bridge-test").start();
+    }
+
+    private void showSettingsAllInOne() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(0), dp(20), dp(0));
@@ -5320,8 +5826,9 @@ public class MainActivity extends Activity implements Reply.Host {
                         try {
                             LocalLlm.Spec sp = Models.addLocal(this, t, sha.getText().toString());
                             if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added local " + sp.slug + " url=" + sp.url);
-                            boolean chatRow = modelField.getTag() == null;   // Video / Pictures rows carry their default as the tag
-                            if (chatRow) modelField.setText(sp.slug);
+                            boolean chatRow = modelField == null || modelField.getTag() == null;   // Video / Pictures rows carry their default as the tag
+                            if (chatRow && modelField != null) modelField.setText(sp.slug);
+                            else if (modelField == null) prefs.edit().putString("model", sp.slug).apply();   // v1.0.21 Settings hub
                             else toast("Added. On-device models only chat: pick it under Chat model. Video/pictures from it: not connected yet");
                             confirmModelDownload(sp, chatRow);
                         } catch (Exception ex) { if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model add failed raw=[" + t + "] " + ex.getMessage()); showThemed(themedDialog("Couldn't add it").setView(dialogText(errText(ex))).setPositiveButton("OK", null)); }
@@ -5329,8 +5836,9 @@ public class MainActivity extends Activity implements Reply.Host {
                         String err = Models.addCloud(this, t);
                         if (err != null) { showThemed(themedDialog("Couldn't add it").setView(dialogText(err)).setPositiveButton("OK", null)); return; }
                         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added cloud " + t);
-                        modelField.setText(t);
-                        toast("Added " + t + ". Tap Save to use it.");
+                        if (modelField != null) modelField.setText(t);
+                        else prefs.edit().putString("model", t).apply();   // v1.0.21 Settings hub: use it right away
+                        toast(modelField != null ? "Added " + t + ". Tap Save to use it." : "Added " + t + " and using it for chat.");
                     }
                 })
                 .setNegativeButton("Cancel", null);

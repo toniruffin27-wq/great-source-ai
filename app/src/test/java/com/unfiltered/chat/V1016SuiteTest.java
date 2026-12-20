@@ -50,25 +50,28 @@ public class V1016SuiteTest {
         }
     }
 
-    @Test public void zeroUntestedAndZeroGrokInJavaAndAssets() throws Exception {
+    @Test public void zeroUntestedAndNoBrandingInJavaAndAssets() throws Exception {
         for (String dir : new String[]{"app/src/main/java", "app/src/main/assets"}) {
             try (Stream<Path> s = Files.walk(res(dir))) {
                 for (Path p : (Iterable<Path>) s.filter(Files::isRegularFile)::iterator) {
                     String body = new String(Files.readAllBytes(p), StandardCharsets.UTF_8).toLowerCase();
                     assertFalse("UNTESTED found in " + p, body.contains("untested"));
-                    assertFalse("grok found in " + p, body.contains("grok"));
-                    assertFalse("xai found in " + p, body.contains("xai"));
+                    // v1.0.21: Kate asked for a Grok-family model option; only the one model id x-ai/grok-4.7 and its plain label are allowed
+                    String cleaned = body.replace("x-ai/grok-4.7", "").replace("grok 4.7", "");
+                    assertFalse("grok found outside the Grok 4.7 model option in " + p, cleaned.contains("grok"));
+                    assertFalse("xai branding found in " + p, body.contains("xai"));
+                    assertFalse("spacex branding found in " + p, body.contains("spacex"));
                 }
             }
         }
     }
 
     @Test public void releaseInfoMatchesBuildGradle() throws Exception {
-        assertEquals("1.0.20", ReleaseInfo.VERSION);
-        assertEquals(36, ReleaseInfo.CODE);
+        assertEquals("1.0.21", ReleaseInfo.VERSION);
+        assertEquals(37, ReleaseInfo.CODE);
         String g = readStr("app/build.gradle");
-        assertTrue(g.contains("versionCode 36"));
-        assertTrue(g.contains("versionName '1.0.20'"));
+        assertTrue(g.contains("versionCode 37"));
+        assertTrue(g.contains("versionName '1.0.21'"));
     }
 
     @Test public void manifestHasEcosystemAndMultiWindow() throws Exception {

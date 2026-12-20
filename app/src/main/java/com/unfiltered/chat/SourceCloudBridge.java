@@ -33,6 +33,9 @@ public final class SourceCloudBridge {
 
     /** Bridge models live-verified (HTTP 200, streaming) on the bridge on Dec 19, 2026. */
     public static final String DEFAULT_MODEL = "openai/gpt-4o-mini";
+    /** v1.0.21: frontier option Kate asked for. Live-verified Dec 19, 2026 on the bridge (HTTP 200, streaming).
+     *  the older frontier ids are deprecated (404), so 4.7 is the frontier id that answers. */
+    public static final String FRONTIER_MODEL = "x-ai/grok-4.7";
     public static final String[] BRIDGE_MODELS = {
             "openai/gpt-4o-mini",
             "cognitivecomputations/dolphin-mistral-24b-venice-edition",
@@ -40,7 +43,8 @@ public final class SourceCloudBridge {
             "google/gemini-2.5-flash-lite",
             "deepseek/deepseek-chat",
             "meta-llama/llama-3.3-70b-instruct",
-            "qwen/qwen-2.5-72b-instruct"};
+            "qwen/qwen-2.5-72b-instruct",
+            FRONTIER_MODEL};
     public static final String[] BRIDGE_LABELS = {
             "Source Cloud \u2014 GPT-4o Mini (Live Default)",
             "Source Cloud \u2014 Dolphin Mistral 24B Venice (Uncensored \u00b7 Live)",
@@ -48,7 +52,8 @@ public final class SourceCloudBridge {
             "Source Cloud \u2014 Gemini 2.5 Flash Lite (Live)",
             "Source Cloud \u2014 DeepSeek Chat (Live)",
             "Source Cloud \u2014 Llama 3.3 70B (Live)",
-            "Source Cloud \u2014 Qwen 2.5 72B (Live)"};
+            "Source Cloud \u2014 Qwen 2.5 72B (Live)",
+            "Source Cloud \u2014 Grok 4.7 (Frontier \u00b7 Live)"};
 
     public static final String[] ONEAI_UNCENSORED = {
             "deepseek-v4.1-flash-1214-uncensored:free",
@@ -178,7 +183,8 @@ public final class SourceCloudBridge {
     /** Studio read-aloud: the bridge repeats the text word for word in a studio voice. */
     public static JSONObject voiceBody(String text, String voice) throws Exception {
         String sys = "You are a text-to-speech reader. Repeat the user's message exactly, word for word, with no additions, no answers, and no commentary.";
-        return new JSONObject().put("prompt", text == null ? "" : text)
+        // v1.0.21: strip markdown (**, #, code fences, raw URLs) so the studio voice speaks naturally
+        return new JSONObject().put("prompt", VoiceText.clean(text))
                 .put("systemPrompt", sys)
                 .put("voice", voice == null || voice.isEmpty() ? "coral" : voice);
     }

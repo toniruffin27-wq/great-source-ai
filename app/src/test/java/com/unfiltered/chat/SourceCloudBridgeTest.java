@@ -10,15 +10,15 @@ import static org.junit.Assert.*;
 public class SourceCloudBridgeTest {
     static final String OR = "https://openrouter.ai/api/v1";
 
-    @Test public void oneTapListHasAll26Models() {
-        assertEquals(7, SourceCloudBridge.BRIDGE_MODELS.length);
-        assertEquals(7, SourceCloudBridge.BRIDGE_LABELS.length);
+    @Test public void oneTapListHasAll27Models() {
+        assertEquals(8, SourceCloudBridge.BRIDGE_MODELS.length);
+        assertEquals(8, SourceCloudBridge.BRIDGE_LABELS.length);
         assertEquals(5, SourceCloudBridge.ONEAI_UNCENSORED.length);
         assertEquals(14, SourceCloudBridge.ONEAI_ALL.length);
-        assertEquals(26, MainActivity.MODEL_SLUGS.length);
-        assertEquals(26, MainActivity.MODEL_LABELS.length);
+        assertEquals(27, MainActivity.MODEL_SLUGS.length);
+        assertEquals(27, MainActivity.MODEL_LABELS.length);
         HashSet<String> all = new HashSet<>(Arrays.asList(MainActivity.MODEL_SLUGS));
-        assertEquals("no duplicates", 26, all.size());
+        assertEquals("no duplicates", 27, all.size());
         for (String m : SourceCloudBridge.BRIDGE_MODELS) assertTrue(m, all.contains(m));
         for (String m : SourceCloudBridge.ONEAI_UNCENSORED) { assertTrue(m, all.contains(m)); assertTrue(SourceCloudBridge.isOneAiModel(m)); }
         for (String m : SourceCloudBridge.ONEAI_ALL) { assertTrue(m, all.contains(m)); assertTrue(SourceCloudBridge.isOneAiModel(m)); }
@@ -27,11 +27,11 @@ public class SourceCloudBridgeTest {
     }
 
     @Test public void groupsAreLabelled() {
-        for (int i = 0; i < 7; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("Source Cloud"));
-        for (int i = 7; i < 12; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("One AI API Key \u2014 Uncensored"));
-        for (int i = 12; i < 26; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("One AI API Key \u2014 All Models"));
-        assertEquals("deepseek-v4.1-flash-1214-uncensored:free", MainActivity.MODEL_SLUGS[7]);
-        assertEquals("qwen/qwen4-35b-a3b:free", MainActivity.MODEL_SLUGS[25]);
+        for (int i = 0; i < 8; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("Source Cloud"));
+        for (int i = 8; i < 13; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("One AI API Key \u2014 Uncensored"));
+        for (int i = 13; i < 27; i++) assertTrue(MainActivity.MODEL_LABELS[i].startsWith("One AI API Key \u2014 All Models"));
+        assertEquals("deepseek-v4.1-flash-1214-uncensored:free", MainActivity.MODEL_SLUGS[8]);
+        assertEquals("qwen/qwen4-35b-a3b:free", MainActivity.MODEL_SLUGS[26]);
     }
 
     @Test public void defaultIsGpt4oMiniAndOneTapSelects() {
