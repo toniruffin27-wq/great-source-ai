@@ -110,6 +110,11 @@ jobs:
           set -euo pipefail
           TAG="${{ steps.apk.outputs.tag }}"
           NOTES="Great Source AI v${{ steps.apk.outputs.version }} (vc${{ steps.apk.outputs.code }}) — built from ${GITHUB_SHA} (CI run ${GITHUB_RUN_ID}). $(git log -1 --pretty=%s | head -c 300)"
+          APK_NAME="${{ steps.apk.outputs.file }}"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}"
+          INSTALL_BUTTON="[![Download & Install APK](https://img.shields.io/badge/⬇_DOWNLOAD_%26_INSTALL_APK-${TAG}-C97B50?style=for-the-badge&logo=android&logoColor=white)](${APK_URL})"
+          INSTALL_LINK="**[Tap here to download & install ${APK_NAME} directly](${APK_URL})**"
+          NOTES="${INSTALL_BUTTON}"$'\n\n'"${INSTALL_LINK}"$'\n\n'"${NOTES}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${{ steps.apk.outputs.file }}" ${{ steps.apk.outputs.aab }} --clobber
             gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES"
