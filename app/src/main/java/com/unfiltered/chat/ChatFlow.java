@@ -87,9 +87,15 @@ public final class ChatFlow {
         return t.length() <= 40 ? t : t.substring(0, 40).trim() + "…";
     }
 
-    /** Recency group for the left rail. */
+    /** Recency group for the left rail. Groups by calendar day (local time), not by 24-hour blocks. */
     public static String recencyGroup(long thenMs, long nowMs) {
-        long d = (nowMs - thenMs) / 86_400_000L;
+        java.util.Calendar a = java.util.Calendar.getInstance(); a.setTimeInMillis(thenMs);
+        a.set(java.util.Calendar.HOUR_OF_DAY, 0); a.set(java.util.Calendar.MINUTE, 0);
+        a.set(java.util.Calendar.SECOND, 0); a.set(java.util.Calendar.MILLISECOND, 0);
+        java.util.Calendar b = java.util.Calendar.getInstance(); b.setTimeInMillis(nowMs);
+        b.set(java.util.Calendar.HOUR_OF_DAY, 0); b.set(java.util.Calendar.MINUTE, 0);
+        b.set(java.util.Calendar.SECOND, 0); b.set(java.util.Calendar.MILLISECOND, 0);
+        long d = Math.round((b.getTimeInMillis() - a.getTimeInMillis()) / 86_400_000.0);   // round: DST days are 23 or 25 h
         if (d < 1) return "Today";
         if (d < 2) return "Yesterday";
         if (d < 7) return "Previous 7 days";

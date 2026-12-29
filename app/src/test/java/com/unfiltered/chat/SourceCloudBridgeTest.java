@@ -66,6 +66,10 @@ public class SourceCloudBridgeTest {
         SourceCloudBridge.Route c = SourceCloudBridge.route("openai/gpt-4o-mini", "https://example.com/v1/", "", "");
         assertFalse(c.bridge);
         assertEquals("https://example.com/v1/chat/completions", c.url);
+        // v1.0.21 fix: a proxy whose path mentions openrouter.ai is a custom base, not the official bridge
+        SourceCloudBridge.Route p = SourceCloudBridge.route("openai/gpt-4o-mini", "https://proxy.example/openrouter.ai/v1", "", "");
+        assertFalse(p.bridge);
+        assertEquals("https://proxy.example/openrouter.ai/v1/chat/completions", p.url);
     }
 
     @Test public void oneAiRouting() {

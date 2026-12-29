@@ -31,10 +31,11 @@ final class ConversationFlow {
             + "- Keep every owner rule, safety rule and honesty rule exactly as given.";
 
     private static final Pattern OPENER = Pattern.compile(
-            "^\\s*(?:(?:certainly|of course|sure thing|great question|good question)\\s*[!,.]\\s*"
-            + "|as an ai(?: language model)?[^.!?\\n]*[.!?]\\s*"
-            + "|i(?:'|’)d be happy to help[^.!?\\n]*[.!?]\\s*"
-            + "|here(?:'|’)s (?:a|the) breakdown\\s*[:.]\\s*|here is (?:a|the) breakdown\\s*[:.]\\s*)+",
+            "^\\s*(?:[*_]{0,2}(?:certainly|of course|sure thing|great question|good question)[*_]{0,2}\\s*[!,.]\\s*[*_]{0,2}\\s*"
+            + "|[*_]{0,2}as an ai(?: language model)?[^.!?\\n]*[.!?][*_]{0,2}\\s*"
+            + "|[*_]{0,2}i(?:'|’)d be happy to help[^.!?\\n]*[.!?][*_]{0,2}\\s*"
+            + "|[*_]{0,2}here(?:'|’)s (?:a|the) breakdown\\s*[:.][*_]{0,2}\\s*"
+            + "|[*_]{0,2}here is (?:a|the) breakdown\\s*[:.][*_]{0,2}\\s*)+",
             Pattern.CASE_INSENSITIVE);
 
     /** Removes leading scripted openers. Never returns empty when the input had content. */

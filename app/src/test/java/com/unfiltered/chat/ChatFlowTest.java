@@ -45,4 +45,17 @@ public class ChatFlowTest {
         assertEquals("Today", ChatFlow.recencyGroup(0, 1000));
         assertEquals("Yesterday", ChatFlow.recencyGroup(0, 86_400_000L + 5));
     }
+    @Test public void recencyUsesCalendarDays() {
+        // 23 hours apart but across midnight: yesterday, not today
+        java.util.Calendar a = java.util.Calendar.getInstance();
+        a.set(2026, java.util.Calendar.DECEMBER, 29, 1, 0, 0);
+        a.set(java.util.Calendar.MILLISECOND, 0);
+        java.util.Calendar b = (java.util.Calendar) a.clone();
+        b.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        b.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        assertEquals("Yesterday", ChatFlow.recencyGroup(a.getTimeInMillis(), b.getTimeInMillis()));
+        java.util.Calendar late = (java.util.Calendar) a.clone();
+        late.set(java.util.Calendar.HOUR_OF_DAY, 23);
+        assertEquals("Today", ChatFlow.recencyGroup(a.getTimeInMillis(), late.getTimeInMillis()));
+    }
 }

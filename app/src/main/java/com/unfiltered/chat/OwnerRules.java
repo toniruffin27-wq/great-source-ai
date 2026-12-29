@@ -110,7 +110,7 @@ public final class OwnerRules {
     private static String claimVerb(String sentence, boolean first) {
         if (sentence.trim().endsWith("?")) return null;   // questions ("Have you saved it?") aren't claims
         String low = sentence.toLowerCase(Locale.US);
-        if (low.matches("(?s).*\\b(?:if|when|once|can|could|would|should|will|shall|might|may|please|let me know|you can|i can't|i cannot|i couldn't|i didn't|i did not|i haven't|i have not|not)\\b.*")
+        if (low.matches("(?s).*\\b(?:if|when|once|can|could|would|should|will|shall|might|may|please|let me know|you can|i can't|i cannot|i couldn't|i didn't|i did not|i haven't|i have not)\\b.*")
                 && !low.matches("(?s).*\\bi(?:'ve| have)\\s+(?:just\\s+|already\\s+)?(?:" + VERBS + ")\\b.*")) return null;
         Matcher m = FIRST_PERSON.matcher(sentence);
         if (m.find()) return m.group(1).toLowerCase(Locale.US);

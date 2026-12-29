@@ -173,6 +173,8 @@ final class TranscriptScreen extends FrameLayout {
     private void loop() {
         AudioRecord rec = null; AcousticEchoCanceler aec = null; NoiseSuppressor ns = null;
         try {
+            if (getContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                throw new IllegalStateException("Microphone permission is needed");
             int min = AudioRecord.getMinBufferSize(EnergyVad.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
             rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, EnergyVad.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, Math.max(min, EnergyVad.FRAME_SAMPLES * 2 * 8));

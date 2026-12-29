@@ -185,12 +185,22 @@ public class MainActivity extends Activity implements Reply.Host {
         for (String[] t : GSAI_TRUSTED) {
             if (!seen.contains(t[0])) continue;
             try {
-                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(t[0], android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
-                if (pi.signingInfo == null) continue;
-                android.content.pm.Signature[] sg = pi.signingInfo.hasMultipleSigners() ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+                android.content.pm.PackageManager pm = getPackageManager();
+                android.content.pm.Signature[] sg;
+                boolean multiple = false;
+                if (Build.VERSION.SDK_INT >= 28) {
+                    android.content.pm.PackageInfo pi = pm.getPackageInfo(t[0], android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                    if (pi.signingInfo == null) continue;
+                    multiple = pi.signingInfo.hasMultipleSigners();
+                    sg = multiple ? pi.signingInfo.getApkContentsSigners() : pi.signingInfo.getSigningCertificateHistory();
+                } else {
+                    @SuppressWarnings("deprecation")
+                    android.content.pm.PackageInfo pi = pm.getPackageInfo(t[0], android.content.pm.PackageManager.GET_SIGNATURES);
+                    sg = pi.signatures;
+                }
                 if (sg == null || sg.length == 0) continue;
                 boolean all = true;
-                if (pi.signingInfo.hasMultipleSigners()) { for (android.content.pm.Signature x : sg) if (!t[1].equals(certHex(x))) all = false; }
+                if (multiple) { for (android.content.pm.Signature x : sg) if (!t[1].equals(certHex(x))) all = false; }
                 else all = t[1].equals(certHex(sg[sg.length - 1]));
                 if (all) return t[0];
             } catch (Exception ignored) {}
@@ -282,7 +292,7 @@ public class MainActivity extends Activity implements Reply.Host {
     /** v4.5: ranked live free models (best first), refreshed from OpenRouter at start; static list until then. */
     static volatile List<String> rankedFree = null;
 
-    private boolean onOpenRouter() { return trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL)).contains("openrouter.ai"); }
+    private boolean onOpenRouter() { return SourceCloudBridge.isOpenRouterBase(trimBase(prefs.getString("baseUrl", DEFAULT_BASE_URL))); }
 
     /** The concrete model to send for the saved choice ("Smartest free" resolves to the top-ranked live free model). */
     private String resolveModel(String chosen) {
@@ -3202,7 +3212,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 hdr.setTypeface(Typeface.create(StyleTokens.FONT_MEDIUM, Typeface.BOLD));
                 hdr.setTextColor(th.night ? c("#F3D27A") : c("#7A5A12"));
                 hdr.setPadding(dp(8), dp(shown == 1 ? 4 : 14), dp(8), dp(4));
-                hdr.setAccessibilityHeading(true);
+                if (Build.VERSION.SDK_INT >= 28) hdr.setAccessibilityHeading(true);   // API 28+ (minSdk is 24)
                 sidebarList.addView(hdr);
             }
             LinearLayout row = new LinearLayout(this);
@@ -3845,6 +3855,7 @@ public class MainActivity extends Activity implements Reply.Host {
             } else if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
         }
         if (pg.onDismiss != null) try { pg.onDismiss.onDismiss(pg); } catch (Exception ignored) {}
+        refreshSettingsSummaries();   // v1.0.21: every closed sub-page (voices, memory, privacy, all-in-one) refreshes the Settings hub
     }
 
     /** Pages hide under the app lock (and are skipped by TalkBack) and come back after the code. */
@@ -5077,6 +5088,7 @@ public class MainActivity extends Activity implements Reply.Host {
     // =====================================================================================
 
     private void showSettings() {
+        settingsSummaries.clear();   // v1.0.21: drop views from an older Settings page
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(4), dp(16), dp(8));
@@ -5228,7 +5240,7 @@ public class MainActivity extends Activity implements Reply.Host {
             case "text_size": { float s = textScale(); for (int i = 0; i < TEXT_SCALES.length; i++) if (Math.abs(TEXT_SCALES[i] - s) < 0.01f) return TEXT_SCALE_NAMES[i]; return "Normal"; }
             case "chat_color": return chat != null ? Accent.get(Accent.ofChat(chat)).label : Accent.get(Accent.DEFAULT).label;
             case "bg_anim": return onOff(prefs.getBoolean("bgAnim", true));
-            case "lock": { int cur = prefs.getInt("lockTimeout", 0); for (int i = 0; i < LOCK_TIMEOUTS.length; i++) if (LOCK_TIMEOUTS[i] == cur) return LOCK_TIMEOUT_NAMES[i]; return LOCK_TIMEOUT_NAMES[0]; }
+            case "lock": return "Asked once when the app starts";
             case "lock_now": return "Locks the app until your PIN";
             case "image_base_url": return prefs.getString("imageBaseUrl", DEFAULT_IMAGE_BASE_URL);
             case "image_api_key": return prefs.getString("imageApiKey", "").trim().isEmpty() ? "Blank (uses the API key)" : "Saved";
@@ -5396,10 +5408,9 @@ public class MainActivity extends Activity implements Reply.Host {
                 break;
             }
             case "lock": {
-                box.addView(dialogTextSmall("Your 0110 PIN is asked once when the app starts; switching apps, Home or screen-off never asks again."));
-                int cur = 0; int cl = prefs.getInt("lockTimeout", 0);
-                for (int i = 0; i < LOCK_TIMEOUTS.length; i++) if (LOCK_TIMEOUTS[i] == cl) cur = i;
-                choiceRows(box, LOCK_TIMEOUT_NAMES, cur, w -> prefs.edit().putInt("lockTimeout", LOCK_TIMEOUTS[w]).apply());
+                box.addView(dialogTextSmall("Your 0110 PIN is asked once when the app starts. Switching apps, Home or screen-off never asks again. Use Lock now to lock it yourself."));
+                prefs.edit().remove("lockTimeout").apply();   // v1.0.21: the old leave-timeout lock is retired (process-lifetime 0110 lock)
+                smallButton(box, "Lock now", v -> { while (!pages.isEmpty()) pages.get(pages.size() - 1).dismiss(); showLock(); });
                 break;
             }
             case "chat_color": {
@@ -5501,14 +5512,21 @@ public class MainActivity extends Activity implements Reply.Host {
     /** Chat / Pictures model: one tap picks and saves the model. Add / Delete stay available. */
     private void showModelChoicePage(String title, final boolean chatKind) {
         LinearLayout box = subBox();
+        fillModelChoicePage(box, title, chatKind);
+        showSubPage(title, box);
+    }
+
+    /** Rebuilds the model list in place after Add / Delete, so removed rows can't be tapped again. */
+    private void fillModelChoicePage(final LinearLayout box, final String title, final boolean chatKind) {
+        box.removeAllViews();
         final String key = chatKind ? "model" : "imageModel";
         final String def = chatKind ? DEFAULT_MODEL : DEFAULT_IMAGE_MODEL;
-        String current = prefs.getString(key, def);
-        if (chatKind) current = resolveModel(current);
         box.addView(dialogTextSmall(chatKind ? "Tap a model to use it for chat. It is saved right away." : "Tap a model to use it for pictures. It is saved right away."));
         final List<String> slugs = new ArrayList<>(Arrays.asList(pickSlugs()));
         final List<String> labels = new ArrayList<>(Arrays.asList(pickLabels()));
         if (!chatKind && def != null && !def.isEmpty() && !slugs.contains(def)) { slugs.add(0, def); labels.add(0, def + " (default pictures model)"); }
+        String current = prefs.getString(key, def);
+        if (chatKind) current = resolveModel(current);
         final String cur = current;
         final TextView[] rows = new TextView[slugs.size()];
         for (int i = 0; i < slugs.size(); i++) {
@@ -5543,9 +5561,9 @@ public class MainActivity extends Activity implements Reply.Host {
         LinearLayout brow = new LinearLayout(this);
         brow.setOrientation(LinearLayout.HORIZONTAL);
         box.addView(brow);
-        smallButton(brow, "Add a model\u2026", v -> showAddModel(null));
-        smallButton(brow, "Delete a model\u2026", v -> showDeleteModel(null, chatKind ? null : def));
-        showSubPage(title, box);
+        final Runnable rebuild = () -> fillModelChoicePage(box, title, chatKind);
+        smallButton(brow, "Add a model\u2026", v -> showAddModel(null, key, chatKind, rebuild));
+        smallButton(brow, "Delete a model\u2026", v -> showDeleteModel(null, chatKind ? null : def, rebuild));
     }
 
     private void testBridgeConnection(final Button b) {
@@ -5809,7 +5827,10 @@ public class MainActivity extends Activity implements Reply.Host {
 
     // ---- v4.8: Add a model / Delete a model ----
 
-    private void showAddModel(final EditText modelField) {
+    private void showAddModel(final EditText modelField) { showAddModel(modelField, "model", true, null); }
+
+    /** prefsKey: where an added model is saved when there is no in-page selector ("model" for Chat, "imageModel" for Pictures). */
+    private void showAddModel(final EditText modelField, final String prefsKey, final boolean chatKind, final Runnable afterDone) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20), dp(4), dp(20), 0);
@@ -5826,9 +5847,10 @@ public class MainActivity extends Activity implements Reply.Host {
                         try {
                             LocalLlm.Spec sp = Models.addLocal(this, t, sha.getText().toString());
                             if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added local " + sp.slug + " url=" + sp.url);
-                            boolean chatRow = modelField == null || modelField.getTag() == null;   // Video / Pictures rows carry their default as the tag
-                            if (chatRow && modelField != null) modelField.setText(sp.slug);
-                            else if (modelField == null) prefs.edit().putString("model", sp.slug).apply();   // v1.0.21 Settings hub
+                            boolean chatRow = modelField == null ? chatKind : modelField.getTag() == null;   // Video / Pictures rows carry their default as the tag
+                            if (modelField != null && chatRow) modelField.setText(sp.slug);
+                            else if (modelField == null && chatKind) prefs.edit().putString(prefsKey, sp.slug).apply();   // v1.0.21 Settings hub
+                            else if (modelField == null) toast("Added. On-device models only chat: pick it under Chat model.");   // Pictures page never switches to an on-device model
                             else toast("Added. On-device models only chat: pick it under Chat model. Video/pictures from it: not connected yet");
                             confirmModelDownload(sp, chatRow);
                         } catch (Exception ex) { if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model add failed raw=[" + t + "] " + ex.getMessage()); showThemed(themedDialog("Couldn't add it").setView(dialogText(errText(ex))).setPositiveButton("OK", null)); }
@@ -5836,17 +5858,23 @@ public class MainActivity extends Activity implements Reply.Host {
                         String err = Models.addCloud(this, t);
                         if (err != null) { showThemed(themedDialog("Couldn't add it").setView(dialogText(err)).setPositiveButton("OK", null)); return; }
                         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model added cloud " + t);
-                        if (modelField != null) modelField.setText(t);
-                        else prefs.edit().putString("model", t).apply();   // v1.0.21 Settings hub: use it right away
-                        toast(modelField != null ? "Added " + t + ". Tap Save to use it." : "Added " + t + " and using it for chat.");
+                        if (modelField != null) { modelField.setText(t); toast("Added " + t + ". Tap Save to use it."); }
+                        else {
+                            prefs.edit().putString(prefsKey, t).apply();   // v1.0.21 Settings hub: use it right away, on the key for this page
+                            toast(chatKind ? "Added " + t + " and using it for chat." : "Added " + t + " and using it for pictures.");
+                        }
                     }
+                    refreshSettingsSummaries();
+                    if (afterDone != null) afterDone.run();
                 })
                 .setNegativeButton("Cancel", null);
         if (!hid.isEmpty()) b.setNeutralButton("Restore hidden (" + hid.size() + ")", (d, w) -> { Models.restoreHidden(this); toast("Built-in models restored"); });
         showThemed(b);
     }
 
-    private void showDeleteModel(final EditText modelField, final String fallback) {
+    private void showDeleteModel(final EditText modelField, final String fallback) { showDeleteModel(modelField, fallback, null); }
+
+    private void showDeleteModel(final EditText modelField, final String fallback, final Runnable afterDone) {
         final List<Models.Entry> vis = Models.visible(this);
         if (vis.size() <= 1) {
             showThemed(themedDialog("Delete a model").setView(dialogText("You need at least one model, so the last one can't be deleted. Add another model first."))
@@ -5871,6 +5899,8 @@ public class MainActivity extends Activity implements Reply.Host {
                         for (EditText sf : selectorFields) if (e.slug.equals(sf.getText().toString().trim()))   // every selector that showed it, not just this one
                             sf.setText(sf.getTag() instanceof String ? (String) sf.getTag() : prefs.getString("model", Models.visible(this).get(0).slug));
                         toast("Deleted" + (r.freed > 0 ? " (" + String.format(Locale.US, "%,d MB", r.freed / 1048576) + " freed)" : ""));
+                        refreshSettingsSummaries();
+                        if (afterDone != null) afterDone.run();
                     }).run();
         }));
     }

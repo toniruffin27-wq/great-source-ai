@@ -104,7 +104,13 @@ final class TurnQueue {
         turns.clear();
         try {
             if (file == null || !file.exists()) return;
-            byte[] b = java.nio.file.Files.readAllBytes(file.toPath());
+            byte[] b;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {   // API 24-safe (no java.nio.file)
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192]; int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                b = bo.toByteArray();
+            }
             JSONArray a = new JSONArray(new String(b, StandardCharsets.UTF_8));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);

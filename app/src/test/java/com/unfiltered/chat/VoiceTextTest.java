@@ -27,6 +27,11 @@ public class VoiceTextTest {
         assertEquals("Line one. Line two", VoiceText.clean("Line one\nLine two"));
         assertEquals("", VoiceText.clean(null));
         assertEquals("See docs", VoiceText.clean("See [docs](https://x.y/z)"));
+        // v1.0.21 fix: closing punctuation after a link stays, and a cut-off code fence is not read aloud
+        assertEquals("See (the link).", VoiceText.clean("See (https://example.com/x)."));
+        assertEquals("Go to the link, then stop.", VoiceText.clean("Go to https://example.com/x, then stop."));
+        assertEquals("Visit the link.", VoiceText.clean("Visit www.example.org."));
+        assertEquals("Code:", VoiceText.clean("Code:\n```\nint x = 1;\n"));
     }
     @Test public void chunksFlow() {
         List<String> ch = VoiceText.chunks("Hi. Yes. I can do that for you right now, Kate. It will take a moment. Then it's ready.", 40, 200);

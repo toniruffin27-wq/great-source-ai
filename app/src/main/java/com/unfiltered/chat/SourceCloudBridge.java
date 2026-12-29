@@ -142,10 +142,20 @@ public final class SourceCloudBridge {
         }
         boolean customKey = !blank(savedKey);
         String base = blank(savedBase) ? "https://openrouter.ai/api/v1" : savedBase.trim();
-        boolean defaultBase = base.replaceAll("/+$", "").contains("openrouter.ai") || isBridgeUrl(base);
-        if (!customKey && defaultBase) return new Route(CHAT_URL, null, true, false);
-        if (!customKey && isBridgeUrl(base)) return new Route(CHAT_URL, null, true, false);
+        if (!customKey && (isOpenRouterBase(base) || isBridgeUrl(base))) return new Route(CHAT_URL, null, true, false);
         return new Route(completions(base), customKey ? savedKey.trim() : null, false, false);
+    }
+
+    /** True only when the URL host is openrouter.ai (a proxy URL with "openrouter.ai" in its path is not the default). */
+    public static boolean isOpenRouterBase(String base) {
+        String b = base == null ? "" : base.trim().toLowerCase(java.util.Locale.US);
+        int i = b.indexOf("://");
+        if (i < 0) return false;
+        String rest = b.substring(i + 3);
+        int slash = rest.indexOf('/'); if (slash >= 0) rest = rest.substring(0, slash);
+        int at = rest.indexOf('@'); if (at >= 0) rest = rest.substring(at + 1);
+        int colon = rest.indexOf(':'); if (colon >= 0) rest = rest.substring(0, colon);
+        return rest.equals("openrouter.ai") || rest.endsWith(".openrouter.ai");
     }
 
     /** Adds the bridge output cap when the request has none. */
@@ -199,6 +209,12 @@ public final class SourceCloudBridge {
 
     static byte[] decode(String b64) {
         try { return android.util.Base64.decode(b64, android.util.Base64.DEFAULT); }
-        catch (Throwable t) { return java.util.Base64.getMimeDecoder().decode(b64); }
+        catch (Throwable t) {
+            try { return decodeJava(b64); }
+            catch (Throwable missing) { throw new IllegalArgumentException("Bad base64 data"); }   // API 24/25 has no java.util.Base64
+        }
     }
+
+    @android.annotation.TargetApi(26)
+    private static byte[] decodeJava(String b64) { return java.util.Base64.getMimeDecoder().decode(b64); }
 }

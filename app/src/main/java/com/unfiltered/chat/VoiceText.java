@@ -27,9 +27,10 @@ final class VoiceText {
         if (text == null) return "";
         String s = text;
         s = s.replaceAll("\\x60{3}[\\s\\S]*?\\x60{3}", " ");                    // code blocks are not read aloud
+        s = s.replaceAll("\\x60{3}[\\s\\S]*$", " ");                            // a cut-off, unclosed code fence is not read aloud either
         s = s.replaceAll("\\[(.*?)\\]\\((.*?)\\)", "$1");                       // [label](link) -> label
-        s = s.replaceAll("https?://\\S+", "the link");
-        s = s.replaceAll("(?i)" + "\\bwww\\.\\S+", "the link");
+        s = s.replaceAll("(?i)\\bhttps?://\\S+?(?=[.,;:!?)]*(?:\\s|$))", "the link");   // keep trailing punctuation: "(link)." stays "(the link)."
+        s = s.replaceAll("(?i)\\bwww\\.\\S+?(?=[.,;:!?)]*(?:\\s|$))", "the link");
         s = s.replaceAll("(?m)^\\s*(?:[-*•▪◦]|\\d+[.)])\\s+", "");              // bullets / numbered list markers
         s = s.replaceAll("[*#\\x60_>|~]", "");
         s = s.replaceAll("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}\\x{2B50}\\x{2B06}\\x{2194}-\\x{21FF}]", "");   // emoji / symbols

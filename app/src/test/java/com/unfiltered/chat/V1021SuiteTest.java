@@ -60,6 +60,18 @@ public class V1021SuiteTest {
         assertEquals("Done.\n\n<<<FOLLOWUPS>>>\nMore?", ConversationFlow.cleanOpener("Great question! Done.\n\n<<<FOLLOWUPS>>>\nMore?"));
         assertEquals("Plain answer.", ConversationFlow.cleanOpener("Plain answer."));
         assertNull(ConversationFlow.cleanOpener(null));
+        // v1.0.21 fix: models often bold or italicise the scripted opener
+        assertEquals("Here is the plan.", ConversationFlow.cleanOpener("**Certainly!** Here is the plan."));
+        assertEquals("Done.", ConversationFlow.cleanOpener("*Sure thing!* Done."));
+        assertEquals("It's fine.", ConversationFlow.cleanOpener("**As an AI language model, I can't see outside.** It's fine."));
+    }
+
+    @Test public void falseActionGateCatchesClaimsWithNotElsewhere() {
+        OwnerRules.ActionResult r = OwnerRules.stripFalseActions("I sent the email, not the letter.", new OwnerRules.Performed());
+        assertFalse(r.blocked.isEmpty());
+        assertTrue(r.text.contains("[Not done:"));
+        OwnerRules.ActionResult ok = OwnerRules.stripFalseActions("I did not send the email.", new OwnerRules.Performed());
+        assertTrue(ok.blocked.isEmpty());
     }
 
     @Test public void everySettingsItemHasItsOwnInteractiveSubPage() throws Exception {

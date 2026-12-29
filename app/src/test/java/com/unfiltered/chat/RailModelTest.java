@@ -8,7 +8,7 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class RailModelTest {
-    static final long DAY = 86_400_000L, NOW = 100 * DAY;
+    static final long DAY = 86_400_000L, NOW = 100 * DAY + 12 * 3_600_000L;   // midday, so a second/day before NOW stays on its calendar day
     @Test public void projects() {
         assertEquals("Sevz", RailModel.projectOf("[Sevz] voice fixes"));
         assertEquals("TikTok", RailModel.projectOf("TikTok: day 12 script"));
