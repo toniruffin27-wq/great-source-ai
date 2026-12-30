@@ -272,8 +272,11 @@ public final class PictureCard {
     }
 
     static void confirmDelete(Activity a, String what, Runnable yes) {
-        // v1.0.11 (Kate's order): delete runs right away, no yes/no prompt (logged)
-        android.util.Log.i("GSAI-Action", "confirm skipped for delete picture");
-        yes.run();
+        new android.app.AlertDialog.Builder(a)
+                .setTitle("Delete " + what + "?")
+                .setMessage("This cannot be undone.")
+                .setPositiveButton("Delete", (d, w) -> yes.run())
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 }

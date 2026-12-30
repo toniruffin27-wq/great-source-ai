@@ -126,7 +126,7 @@ public class V1021SuiteTest {
         assertTrue(readStr("app/src/main/java/com/unfiltered/chat/MediaSafety.java").contains("MINOR_REFUSAL"));
         assertEquals(0xFFD6B874, Theme.CLASSIC_SKY[0]);
         assertEquals(0xFFAE5B35, Theme.CLASSIC_SKY[5]);
-        assertEquals("1.0.21", ReleaseInfo.VERSION);
-        assertEquals(37, ReleaseInfo.CODE);
+        assertEquals("1.1.0", ReleaseInfo.VERSION);
+        assertEquals(38, ReleaseInfo.CODE);
     }
 }

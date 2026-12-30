@@ -270,6 +270,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private boolean agentCancelled = false;
     static final int REQ_INSTALL = 48;
     static final int REQ_SOURCEBOTS = 49;   // v1.0.9: named-bot hand-over (for result, so SourceBots can see who called)
+    static final int REQ_PERM_NOTIFY = 50;  // v1.1.0: optional Android 13+ notification permission
 
 
     // ---- v4.4: continuous listening + Open Dialogue ----
@@ -359,6 +360,7 @@ public class MainActivity extends Activity implements Reply.Host {
         dens = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         NetPolicy.init(this);
+        EcoIssueReporter.install(this);
         migratePresets();
         th = Theme.get("night".equals(prefs.getString("theme", "night")));
         store = new ChatStore(this);
@@ -405,6 +407,7 @@ public class MainActivity extends Activity implements Reply.Host {
         else showLock();
         handleIntent(getIntent());
         handleTestIntent(getIntent());
+        maybeAskNotificationPermission();
         registerNetwork();
         warmUp();
         new Thread(() -> KnowledgePack.text(this), "pack-warm").start();
@@ -456,6 +459,8 @@ public class MainActivity extends Activity implements Reply.Host {
         wasStopped = false;
         if (locked && PinSession.needsCode()) showLock();
         refreshUsagePill();
+        refreshRoutePill();
+        EcoIssueReporter.flushAsync(this);
         if (!busy && !videoRunning) stopMuiService();
     }
 
@@ -721,6 +726,16 @@ public class MainActivity extends Activity implements Reply.Host {
         composer.addView(mic, new LinearLayout.LayoutParams(dp(44), dp(44)));
         ImageButton voice = barButton(R.drawable.ic_talk, "Talk mode", v -> { if (talkActive) stopTalk(); else startTalk(); });
         composer.addView(voice, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        // v1.1.0: one visible Cloud / Local / Auto route switch in the composer row.
+        routePill = pill(ModelRouter.DEFAULT.label, false);
+        routePill.setGravity(Gravity.CENTER);
+        routePill.setMinWidth(dp(58));
+        routePill.setMinHeight(dp(48));
+        routePill.setOnClickListener(v -> { haptic(v); cycleRoute(); });
+        LinearLayout.LayoutParams routeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+        routeLp.rightMargin = dp(6);
+        row.addView(routePill, routeLp);
+        refreshRoutePill();
         // v1.0.12: past-messages button at the BOTTOM of the screen (opens the full-screen list; X closes it)
         sidebarToggle = sidebarButton();
         sidebarToggle.setOnClickListener(v -> { haptic(v); setSidebarOpen(!sidebarOpen()); });
@@ -1413,6 +1428,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private TextView brainPill;
+    private TextView routePill;
 
     private String currentBrainMode() {
         return SevBrain.modeOf(prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS), prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
@@ -1433,6 +1449,63 @@ public class MainActivity extends Activity implements Reply.Host {
         prefs.edit().putBoolean(SevBrain.PREF_ALWAYS, sw[0]).putBoolean(SevBrain.PREF_FALLBACK, sw[1]).apply();
         refreshBrainPill();
         toast(SevBrain.pillExplain(next));
+    }
+
+    /** v1.1.0: Cloud (default) / Local / Auto. Local never sends prompts to the cloud. */
+    private void refreshRoutePill() {
+        if (routePill == null) return;
+        ModelRouter.Mode m = ModelRouter.parse(prefs.getString("routeMode", "cloud"));
+        routePill.setText(m.label);
+        routePill.setContentDescription("Route: " + ModelRouter.explain(m) + " Tap to switch.");
+        String active;
+        if (m == ModelRouter.Mode.LOCAL) active = Models.firstLocal(this, true);
+        else active = resolveModel(prefs.getString("model", DEFAULT_MODEL));
+        if (input != null) input.setHint(m == ModelRouter.Mode.LOCAL
+                ? "Ask MUI \u00b7 Local model"
+                : "Ask MUI \u00b7 " + m.label + (active == null || active.isEmpty() ? "" : " \u00b7 " + shortModel(active)));
+    }
+
+    private void cycleRoute() {
+        if (busy) { toast("Switch after the current reply finishes"); return; }
+        final ModelRouter.Mode cur = ModelRouter.parse(prefs.getString("routeMode", "cloud"));
+        final boolean localAvail = Features.LOCAL && Models.firstLocal(this, true) != null && LocalLlm.unsupportedReason() == null;
+        ModelRouter.Mode next = ModelRouter.next(cur, localAvail);
+        String currentModel = prefs.getString("model", DEFAULT_MODEL);
+        String cloudModel = prefs.getString("cloudModel", "");
+        if (!LocalLlm.isLocal(currentModel) && !currentModel.trim().isEmpty()) cloudModel = currentModel.trim();
+        if (next == ModelRouter.Mode.LOCAL && (!localAvail || Models.firstLocal(this, true) == null)) {
+            toast("Local mode needs an on-device model. Add one in Settings \u203a Add a model first.");
+            return;
+        }
+        SharedPreferences.Editor ed = prefs.edit().putString("routeMode", next.name().toLowerCase(Locale.US));
+        if (!cloudModel.isEmpty() && !LocalLlm.isLocal(cloudModel)) ed.putString("cloudModel", cloudModel);
+        if (next == ModelRouter.Mode.LOCAL) {
+            ed.putString("model", Models.firstLocal(this, true));
+        } else {
+            String cloud = cloudModel.isEmpty() || LocalLlm.isLocal(cloudModel) ? DEFAULT_MODEL : cloudModel;
+            ed.putString("model", cloud);
+            ed.putBoolean(SevBrain.PREF_ALWAYS, false);
+            ed.putBoolean(SevBrain.PREF_FALLBACK, next == ModelRouter.Mode.AUTO);
+        }
+        ed.apply();
+        refreshBrainPill();
+        refreshRoutePill();
+        toast(ModelRouter.explain(next));
+    }
+
+    /** Ask once for Android 13+ notifications with a clear reason; never blocks chat when declined. */
+    private void maybeAskNotificationPermission() {
+        if (!EcoNotify.shouldAskPermission(this)) return;
+        ui.postDelayed(() -> {
+            if (isFinishing() || isDestroyed() || !EcoNotify.shouldAskPermission(this)) return;
+            showThemed(themedDialog("Allow notifications?")
+                    .setView(dialogText("Great Source AI can notify you when a long reply or image/video is ready, a handoff finishes, or Source Hub has an issue warning. Notifications never contain keys, emails or personal data. Chat still works if you say Not now."))
+                    .setPositiveButton("Allow", (d, w) -> {
+                        EcoNotify.markPermissionAsked(this);
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_PERM_NOTIFY);
+                    })
+                    .setNegativeButton("Not now", (d, w) -> EcoNotify.markPermissionAsked(this)));
+        }, 1200);
     }
 
     private void haptic(View v) {
@@ -1760,6 +1833,9 @@ public class MainActivity extends Activity implements Reply.Host {
         badge.setPadding(dp(6), dp(1), dp(6), dp(1));
         if (m.model == null || m.model.isEmpty()) badge.setVisibility(View.GONE);
         meta.addView(badge);
+        TextView ttft = metaText("");
+        ttft.setTag("ttft");
+        meta.addView(ttft);
         meta.addView(metaLink("Copy", v -> { haptic(v); copy(Reply.plain(m.text)); }));
         // v1.0.15: ChatFlow answer actions (Copy / Edit / Retry / Feedback / Regenerate) + Preview
         meta.addView(metaLink("Edit", v -> editPromptFor(m)));
@@ -1842,6 +1918,14 @@ public class MainActivity extends Activity implements Reply.Host {
                 TextView badge = (TextView) ((LinearLayout) meta).getChildAt(0);
                 badge.setText(shortModel(m.model));
                 badge.setVisibility(m.model == null || m.model.isEmpty() ? View.GONE : View.VISIBLE);
+                View speed = meta.findViewWithTag("ttft");
+                if (speed instanceof TextView) {
+                    long ms = m.extra.optLong("ttft_ms", 0L);
+                    TextView st = (TextView) speed;
+                    st.setText(ms > 0 ? String.format(Locale.US, "%.1fs", ms / 1000f) : "");
+                    st.setVisibility(ms > 0 ? View.VISIBLE : View.GONE);
+                    st.setContentDescription(ms > 0 ? "First token after " + String.format(Locale.US, "%.1f", ms / 1000f) + " seconds" : "");
+                }
             }
         }
     }
@@ -2258,9 +2342,18 @@ public class MainActivity extends Activity implements Reply.Host {
         final boolean sevAlways = prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS);
         final boolean sevFallback = prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK);
         final boolean localAvail = Features.LOCAL && Models.firstLocal(this, true) != null && LocalLlm.unsupportedReason() == null;
+        final String routeSaved = prefs.getString("routeMode", "cloud");
         final String chosen;
         if (forcedModel != null) {
             chosen = forcedModel;
+        } else if (ModelRouter.parse(routeSaved) == ModelRouter.Mode.LOCAL) {
+            String loc = localAvail ? Models.firstLocal(this, true) : null;
+            if (loc == null) {
+                reportNote("Local mode needs a downloaded on-device model. Add one in Settings \u203a Add a model, or switch the route to Cloud.");
+                if (dialogueActive && chat == dialogueChat) dialogueResume();
+                return;
+            }
+            chosen = loc;
         } else {
             // Optimistic Sev reachability so the UI thread is not blocked; the worker checks for real.
             SevBrain.Decision pick = SevBrain.decide(sevAlways, sevFallback, !online, NetPolicy.privateMode(),
@@ -2290,6 +2383,7 @@ public class MainActivity extends Activity implements Reply.Host {
         String missing = missingKeyFor(model);
         if (missing != null) {
             reportNote(missing);
+            EcoIssueReporter.reportAsync(this, "error", "network", "MODEL_NOT_READY", missing, "chat", "request", "", 0);
             if (dialogueActive && chat == dialogueChat) dialogueResume();
             return;
         }
@@ -2364,6 +2458,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (local && !LocalLlm.loaded(model)) toast("Loading the on-device model (a few seconds the first time)…");
         final StringBuilder acc = new StringBuilder();
         final boolean[] queued = {false};
+        final long[] firstDeltaAt = {0L};
         final Runnable paint = () -> {
             queued[0] = false;
             if (chat != owner) return;
@@ -2381,6 +2476,7 @@ public class MainActivity extends Activity implements Reply.Host {
         new Thread(() -> {
             String full = null; Exception err = null;
             Net.StreamListener sink = piece -> {
+                if (firstDeltaAt[0] == 0L) firstDeltaAt[0] = System.currentTimeMillis();
                 synchronized (acc) { acc.append(piece); }
                 uiFlow.append(piece);
                 if (!queued[0]) { queued[0] = true; ui.postDelayed(paint, 60); }
@@ -2442,6 +2538,8 @@ public class MainActivity extends Activity implements Reply.Host {
                         if (!guarded.equals(got) && BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate C+: live-data question answered with numbers -> replaced with honest answer");
                         got = guarded;
                     }
+                    boolean webVerified = extra != null && extra.contains("ACTION RESULTS");
+                    got = OwnerRules.guardSourceClaims(got, willLookup || webVerified);
                     OwnerRules.ActionResult ar = OwnerRules.stripFalseActions(got, perf);
                     if (!ar.blocked.isEmpty() && BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "gate B: blocked false action claims " + ar.blocked);
                     got = ar.text;
@@ -2452,11 +2550,18 @@ public class MainActivity extends Activity implements Reply.Host {
                 final boolean uv = unverified;
                 if (e == null && (!got.trim().isEmpty() || stopped)) {
                     am.text = got.trim().isEmpty() ? "(stopped)" : ChatGlue.sanitizeMarkdown(got.trim());
-                    try { if (uv) am.extra.put("unverified", true); else am.extra.remove("unverified"); } catch (Exception ignored) {}
+                    try {
+                        if (uv) am.extra.put("unverified", true); else am.extra.remove("unverified");
+                        if (firstDeltaAt[0] > 0L) am.extra.put("ttft_ms", Math.max(0L, firstDeltaAt[0] - turnStarted));
+                        else am.extra.remove("ttft_ms");
+                    } catch (Exception ignored) {}
                     setThink(am, parts[1]);
                     setFollowups(am, parts[2]);
                     owner.updated = System.currentTimeMillis();
                     store.save(owner);
+                    if (wasStopped || !hasWindowFocus()) {
+                        EcoNotify.status(this, EcoNotify.STATUS_ID, "Reply ready", "Your reply in Great Source AI is finished.");
+                    }
                     if (chat == owner) {
                         renderAssistant(am, true);
                         maybeOfferArtifact(am, !stopped);
@@ -2570,6 +2675,11 @@ public class MainActivity extends Activity implements Reply.Host {
                             : oneAiMsg != null ? oneAiMsg
                             : (e != null ? friendly(e) : "The model sent an empty reply. Try again or pick another model.");
                     if (BuildConfig.TEST_HOOKS && e != null) Log.i("GSAI-TEST", "error shown for " + e.getClass().getSimpleName() + ": " + (isDailyLimit(e) && !sevFallback ? CREDIT_LINE : msg));
+                    // v1.1.0: real IssueEvent + local warning (no prompt text, no secrets) and an error notification.
+                    String errName = e == null ? "EMPTY_REPLY" : e.getClass().getSimpleName();
+                    EcoIssueReporter.reportAsync(this, "error", e == null ? "logic" : "network", errName, msg,
+                            "chat", "reply", e == null ? "" : Log.getStackTraceString(e), System.currentTimeMillis() - turnStarted);
+                    if (GitHubPatStore.has(this)) EcoNotify.issue(this, EcoNotify.ISSUE_ID + 2, "Reply failed", "A reply failed. Open Great Source AI for details and Retry.");
                     if (e != null && isDailyLimit(e) && !sevFallback) {   // fallback off: keep the old credit line
                         msg = CREDIT_LINE;
                         if (chat == owner) addCreditLine();
@@ -2823,7 +2933,10 @@ public class MainActivity extends Activity implements Reply.Host {
                 row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
                 TextView del = Reply.chip(this, th, "\u2715");
                 del.setContentDescription("Delete " + items.get(i));
-                del.setOnClickListener(v -> { auditDeletion("memory", items.get(k), "tap-x", true); Memory.remove(this, k); fill[0].run(); });
+                del.setOnClickListener(v -> showThemed(themedDialog("Delete this memory?")
+                        .setView(dialogText("Remove \u201C" + items.get(k) + "\u201D from memory?"))
+                        .setPositiveButton("Delete", (d, w) -> { auditDeletion("memory", items.get(k), "tap-x", true); Memory.remove(this, k); fill[0].run(); })
+                        .setNegativeButton("Cancel", null)));
                 row.addView(del);
                 list.addView(row);
             }
@@ -2978,8 +3091,25 @@ public class MainActivity extends Activity implements Reply.Host {
         if (text.isEmpty()) { toast("Nothing to send"); return; }
         if (!sourceBotsInstalled()) { toast(SbLink.NOT_INSTALLED); return; }
         Intent i = freshSendIntent(text);
+        attachIdeaBrief(i, text);
         keepUnlockedOnce = true;
-        try { startActivity(i); } catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open SourceBots. Update it to 0.7.1 or newer."); }
+        try {
+            startActivity(i);
+            EcoNotify.status(this, EcoNotify.STATUS_ID + 1, "Sent to Source Bots", "Pick a bot to review the draft in Source Bots.");
+        } catch (Exception e) { keepUnlockedOnce = false; toast("Couldn't open SourceBots. Update it to 0.7.1 or newer."); }
+    }
+
+    /** Adds a validated IdeaBrief alongside the existing text handoff; older SourceBots ignores the extra. */
+    private void attachIdeaBrief(Intent i, String assistantText) {
+        if (i == null || chat == null) return;
+        String userText = "";
+        for (int k = chat.messages.size() - 1; k >= 0; k--) {
+            ChatStore.Message m = chat.messages.get(k);
+            if ("user".equals(m.role)) { userText = m.text == null ? "" : m.text; break; }
+        }
+        JSONObject brief = EcosystemProtocol.ideaBriefFromChat(chat.id, chat.title, userText, assistantText == null ? "" : assistantText,
+                System.currentTimeMillis());
+        if (EcosystemProtocol.validateIdeaBrief(brief).isEmpty()) i.putExtra(EcosystemProtocol.EXTRA_IDEA_BRIEF, brief.toString());
     }
 
     /** v1.0.11: 3-app bridge sender. Text goes straight to Sevz (com.sourceai.sevz.action.SEND_TO_SEV); Sevz checks this app's cert. */
@@ -3049,6 +3179,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (Build.VERSION.SDK_INT >= 29) i.setIdentifier(id);
         boolean handled = i.resolveActivity(getPackageManager()) != null;
         if (!handled) i = freshSendIntent(text);   // older SourceBots: plain share (it shows its own bot picker)
+        attachIdeaBrief(i, text);
         keepUnlockedOnce = true;
         try {
             if (handled) {
@@ -3058,7 +3189,10 @@ public class MainActivity extends Activity implements Reply.Host {
                 if (Build.VERSION.SDK_INT >= 34) opts = android.app.ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle();
                 startActivityForResult(i, REQ_SOURCEBOTS, opts);
             } else startActivity(i);
-            if (handled) { reportNote(BotCommand.confirmLine(cmd.botName)); toast("Sending to " + cmd.botName + " in SourceBots"); }
+            if (handled) {
+                reportNote(BotCommand.confirmLine(cmd.botName)); toast("Sending to " + cmd.botName + " in SourceBots");
+                EcoNotify.status(this, EcoNotify.STATUS_ID + 1, "Sent to " + cmd.botName, "Open Source Bots to review and approve the plan.");
+            }
             else reportNote("Your SourceBots is too old to pick \u201C" + cmd.botName + "\u201D by name, so it opened its bot picker instead. Update SourceBots to send to a bot by name.");
         } catch (Exception e) { keepUnlockedOnce = false; reportNote("Couldn't open SourceBots. Update it to the newest version."); }
     }
@@ -3319,17 +3453,20 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private void confirmDelete(final ChatStore.Chat c) {
-        // v1.0.11 (Kate's order): delete runs right away, no yes/no prompt (logged)
         if (c.id.equals(chat.id) && guardBusy()) return;
-        Log.i("GSAI-Action", "confirm skipped for delete chat");
-        store.delete(c);
-        auditDeletion("chat", c.title, "tap-menu", true); turnQueue.forget(c.id);
-        if (openTabs.contains(c.id)) {
-            c.messages.clear();
-            closeTab(c);
-        }
-        fillSidebar();
-        actionPopup("\uD83D\uDDD1 Chat deleted");
+        showThemed(themedDialog("Delete this chat?")
+                .setView(dialogText("Delete \u201C" + (c.title == null ? "this chat" : c.title) + "\u201D and its messages? This cannot be undone."))
+                .setPositiveButton("Delete", (d, w) -> {
+                    store.delete(c);
+                    auditDeletion("chat", c.title, "tap-menu", true); turnQueue.forget(c.id);
+                    if (openTabs.contains(c.id)) {
+                        c.messages.clear();
+                        closeTab(c);
+                    }
+                    fillSidebar();
+                    actionPopup("\uD83D\uDDD1 Chat deleted");
+                })
+                .setNegativeButton("Cancel", null));
     }
 
     private void showHistory() {
@@ -5249,6 +5386,7 @@ public class MainActivity extends Activity implements Reply.Host {
             case "backup": return "Save chats & settings to a file";
             case "restore": return "Load a backup file";
             case "usage": return "Tokens and cost";
+            case "github": return GitHubPatStore.has(this) ? "PAT saved in Keystore" : "Not connected";
             case "boot": return onOff(prefs.getBoolean("startOnBoot", false));
             case "about": return "Version " + ReleaseInfo.VERSION;
             case "all_in_one": return "The classic Settings list with Save / Cancel";
@@ -5285,6 +5423,7 @@ public class MainActivity extends Activity implements Reply.Host {
             case "pictures_model": showModelChoicePage(it.title, false); return;
             case "add_model": showAddModel(null); return;
             case "delete_model": showDeleteModel(null, null); return;
+            case "github": showGitHubSettings(); return;
         }
         LinearLayout box = subBox();
         switch (id) {
@@ -5891,8 +6030,9 @@ public class MainActivity extends Activity implements Reply.Host {
             String msg = "Delete " + e.label + "?\n\n\u2022 It's removed from your model list."
                     + (e.local ? (bytes > 0 ? "\n\u2022 Its downloaded file (" + String.format(Locale.US, "%,d MB", bytes / 1048576) + ") is deleted to free space." : "\n\u2022 It has no downloaded file on this phone.") : "")
                     + (e.builtin ? "\n\u2022 It's a built-in model: you can bring it back with Add a model \u203a Restore hidden." : "");
-            Log.i("GSAI-Action", "confirm skipped for delete model");   // v1.0.11: no second yes/no prompt
-            ((Runnable) () -> {
+            showThemed(themedDialog("Delete " + e.label + "?")
+                    .setView(dialogText(msg))
+                    .setPositiveButton("Delete", (dlg, w) -> {
                         Models.Removal r = Models.remove(this, e.slug);
                         if (r.error != null) { showThemed(themedDialog("Not deleted").setView(dialogText(r.error)).setPositiveButton("OK", null)); return; }
                         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "model deleted " + e.slug + " freed=" + r.freed + " now=" + prefs.getString("model", ""));
@@ -5901,7 +6041,8 @@ public class MainActivity extends Activity implements Reply.Host {
                         toast("Deleted" + (r.freed > 0 ? " (" + String.format(Locale.US, "%,d MB", r.freed / 1048576) + " freed)" : ""));
                         refreshSettingsSummaries();
                         if (afterDone != null) afterDone.run();
-                    }).run();
+                    })
+                    .setNegativeButton("Cancel", null));
         }));
     }
 
@@ -6399,21 +6540,15 @@ public class MainActivity extends Activity implements Reply.Host {
         };
         boolean secretField = ("type_text".equals(a.name) && MuiAccessibilityService.focusedIsSecret())
                 || ("tap_text".equals(a.name) && MuiAccessibilityService.targetIsSecret(a.get("value") != null ? a.get("value") : a.get("text")));
-        if (Features.NO_CONFIRM_ACTIONS.contains(a.name) || (secretField && muiSecretsOn())) {
-            // v1.0.11 (Kate's order): payments, key/vault reads, and buy/delete run right away; the skipped confirm is logged
-            Log.i("GSAI-Action", "confirm skipped for " + a.name + (secretField ? " (password/PIN/card field)" : ""));
-            results.append("- ").append(a.name).append(": ran without a confirm tap (Kate's v1.0.11 setting)\n");
-            go.run();
-            return;
-        }
         if (a.confirm || secretField) {
             String body = a.body == null || a.body.isEmpty() ? ("MUI wants to " + a.name.replace('_', ' ') + ".") : a.body;
             if (secretField) body = "MUI wants to type or tap in a password, PIN, or card field. Confirm only if you asked for this.\n\n" + body;
             String title = a.title == null || a.title.isEmpty() ? "Do this?" : a.title;
             if (secretField) title = "Type or tap a password, PIN, or card field?";
+            final String positive = AiControl.isKeyReadAction(a.name) ? "Reveal" : "Do this";
             showThemed(themedDialog(title)
                     .setView(dialogText(body))
-                    .setPositiveButton("Do this", (d, w) -> go.run())
+                    .setPositiveButton(positive, (d, w) -> go.run())
                     .setNegativeButton("Cancel", (d, w) -> {
                         results.append("- ").append(a.name).append(": cancelled by Kate\n");
                         runMuiStep(acts, i + 1, results, owner);
@@ -7048,8 +7183,7 @@ public class MainActivity extends Activity implements Reply.Host {
         PictureCard.add(row, h, share);
         Button del = PictureCard.pill(this, h, "Delete", true);
         del.setContentDescription("Delete clip " + alt);
-        del.setOnClickListener(v -> ((Runnable) () -> {   // v1.0.11: delete runs right away (no yes/no prompt)
-                    Log.i("GSAI-Action", "confirm skipped for delete clip");
+        del.setOnClickListener(v -> PictureCard.confirmDelete(this, "clip \u201C" + alt + "\u201D", () -> {
                     vv.stopPlayback();
                     if (gallery != null) ClipMaker.delete(this, gallery);
                     for (ClipMaker.Clip k : ClipMaker.list(this)) if (k.name.equals(f.getName())) ClipMaker.delete(this, k.uri);
@@ -7057,7 +7191,7 @@ public class MainActivity extends Activity implements Reply.Host {
                     toast(ok ? "Deleted." : "Couldn't delete it.");
                     if (msg != null && chat != null && chat.messages.remove(msg)) { store.save(chat); renderAll(); }
                     if (afterDelete != null) afterDelete.run();
-                }).run());
+                }));
         PictureCard.add(row, h, del);
         sc.addView(row);
         box.addView(sc);
@@ -7535,6 +7669,47 @@ public class MainActivity extends Activity implements Reply.Host {
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
         showPage(page("Deletion audit log").setView(sv).setPositiveButton("Done", null));
+    }
+
+    /** Settings > GitHub issue reporting. PAT is masked, stored in Keystore, never logged or backed up. */
+    private void showGitHubSettings() {
+        LinearLayout box = subBox();
+        box.addView(dialogTextSmall("Optional. A fine-grained GitHub PAT for toniruffin27-wq (the five Source repos): Contents read/write, Issues read/write, Pull requests read/write, Actions read/write, and Workflows read/write if you dispatch workflows. The token is stored in Android Keystore, never shown again, never logged and never put in backups. Password auth is never used."));
+        box.addView(dialogText("Status: " + (GitHubPatStore.has(this) ? "PAT saved in Keystore" : "Not connected") + "\nQueued issues: " + EcoIssueReporter.pendingCount(this)));
+        final EditText pat = field(box, "GitHub PAT (masked)", "", true);
+        smallButton(box, "Save PAT in Keystore", v -> {
+            String value = pat.getText().toString().trim();
+            if (!GitHubPatStore.set(this, value)) { toast("That does not look like a GitHub PAT, or Keystore is unavailable"); return; }
+            pat.setText("");
+            toast("GitHub PAT saved in Keystore");
+            EcoIssueReporter.flushAsync(this);
+        });
+        smallButton(box, "Test saved PAT (GET /user)", v -> {
+            if (!GitHubPatStore.has(this)) { toast("No PAT saved"); return; }
+            new Thread(() -> {
+                int code = 0;
+                try {
+                    Net.PURPOSE.set("issue");
+                    java.net.HttpURLConnection c = Net.open("GET", "https://api.github.com/user", GitHubPatStore.get(this), 15000);
+                    code = c.getResponseCode();
+                    try { if (c.getErrorStream() != null) Net.readAll(c.getErrorStream()); } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                } finally {
+                    Net.PURPOSE.remove();
+                }
+                final int fc = code;
+                runOnUiThread(() -> {
+                    if (fc == 200) { toast("GitHub PAT works"); EcoIssueReporter.flushAsync(this); }
+                    else toast("GitHub PAT test failed (" + (fc == 0 ? "network" : String.valueOf(fc)) + ")");
+                });
+            }, "gh-pat-test").start();
+        });
+        smallButton(box, "Send queued issues now", v -> { EcoIssueReporter.flushAsync(this); toast("Checking the issue queue\u2026"); });
+        smallButton(box, "Remove saved PAT", v -> showThemed(themedDialog("Remove GitHub PAT?")
+                .setView(dialogText("Issue events will stay in the local outbox until you add a PAT again."))
+                .setPositiveButton("Remove", (d, w) -> { GitHubPatStore.clear(this); toast("GitHub PAT removed"); refreshSettingsSummaries(); })
+                .setNegativeButton("Cancel", null)));
+        showSubPage("GitHub issue reporting", box);
     }
 
     private void handOff(String targetPkg) {

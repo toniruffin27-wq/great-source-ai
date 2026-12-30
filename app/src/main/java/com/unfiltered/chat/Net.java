@@ -172,8 +172,11 @@ public final class Net {
     public interface StreamListener { void onDelta(String text); }
 
     public static class Stream {
+        /** A silent stream fails after this long without the first model token. */
+        public static final int FIRST_TOKEN_TIMEOUT_MS = 45000;
         private volatile HttpURLConnection conn;
         private volatile boolean cancelled;
+        private volatile boolean timedOut;
         public boolean isCancelled() { return cancelled; }
         public void cancel() {
             cancelled = true;
@@ -190,6 +193,18 @@ public final class Net {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");
             c.setRequestProperty("Accept", "text/event-stream");
+            final boolean[] sawFirst = {false};
+            final java.util.concurrent.ScheduledExecutorService watchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "net-first-token");
+                t.setDaemon(true);
+                return t;
+            });
+            final java.util.concurrent.ScheduledFuture<?> timer = watchdog.schedule(() -> {
+                if (!sawFirst[0] && !cancelled) {
+                    timedOut = true;
+                    try { c.disconnect(); } catch (Exception ignored) {}
+                }
+            }, FIRST_TOKEN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
             try {
                 try (OutputStream os = c.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
                 int code = c.getResponseCode();
@@ -199,6 +214,7 @@ public final class Net {
                 while (!cancelled && (line = br.readLine()) != null) {
                     if (line.isEmpty() || line.startsWith(":")) continue;
                     if (!line.startsWith("data:")) continue;
+                    if (!sawFirst[0]) { sawFirst[0] = true; timer.cancel(false); }
                     String data = line.substring(5).trim();
                     if (data.equals("[DONE]")) { while (br.readLine() != null) { /* drain so the connection can be reused */ } break; }
                     JSONObject j;
@@ -230,11 +246,15 @@ public final class Net {
                 }
                 br.close();
             } catch (Exception e) {
+                if (timedOut) throw new java.net.SocketTimeoutException("No reply from the model within " + (FIRST_TOKEN_TIMEOUT_MS / 1000) + " seconds");
                 if (cancelled) return out.toString();
                 throw e;
             } finally {
+                timer.cancel(false);
+                watchdog.shutdownNow();
                 conn = null;
             }
+            if (timedOut) throw new java.net.SocketTimeoutException("No reply from the model within " + (FIRST_TOKEN_TIMEOUT_MS / 1000) + " seconds");
             return out.toString();
         }
     }

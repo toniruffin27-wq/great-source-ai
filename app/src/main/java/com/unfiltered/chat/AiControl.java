@@ -96,8 +96,10 @@ public final class AiControl {
             case "list_keys":
             case "get_key":
             case "get_base_url":
-                return new Action(name, a, true, "Show a key or URL to MUI?",
-                        "MUI wants to look at " + (name.equals("list_keys") ? "which API keys and base URLs are set" : ("the " + keyName(a))) + ". The value is passed only to MUI for this turn. It is not written to logcat or the saved chat. MUI must not recite the full value in the visible reply.");
+                return new Action(name, a, true, "Reveal a key or URL to MUI?",
+                        "MUI wants to look at " + (name.equals("list_keys") ? "which API keys and base URLs are set" : ("the " + keyName(a))) + ". Tap Reveal only if you asked for this. The value is passed only to MUI for this turn, is not auto-sent, and is not written to logcat or the saved chat. MUI must not recite the full value in the visible reply.");
+            case "add_memory":
+                return new Action(name, a, true, "Remember this?", "MUI wants to save this in memory on this tablet: " + (v == null || v.isEmpty() ? "(empty)" : v));
             case "set_key":
             case "set_base_url":
                 return new Action(name, a, true, "Change a key or base URL?",
@@ -133,7 +135,7 @@ public final class AiControl {
 
     static boolean needsOtherAppConfirm(String name, Map<String, String> a) {
         String t = (a.get("text") + " " + a.get("value") + " " + firstVal(a)).toLowerCase(Locale.US);
-        return name.equals("type_text") || t.matches(".*\\b(send|post|share|install)\\b.*");   // v1.0.11: buy/pay/purchase/delete taps run without a confirm (Kate's order)
+        return name.equals("type_text") || t.matches(".*\\b(send|post|share|install|buy|pay|purchase|delete|remove|order)\\b.*");
     }
 
     static boolean looksPaid(String model) {
@@ -177,7 +179,7 @@ public final class AiControl {
             + "generate_picture, draw_picture, open_library, web_search, read_page, find_photos (real photos from the internet, safe search on; value = what to find), send_to_sev (value = text for Sevz), "
             + "open_app, draft_email, draft_sms, dial, share_to, install_apk, read_screen, tap_text, type_text. "
             + "Do not invent actions. web_search covers the whole web (DuckDuckGo, then Brave/Bing/Mojeek, plus Wikipedia), not Wikipedia only. "
-            + "Keys, base URLs, lock code changes, and unlock require the “Let MUI manage keys & passwords” switch (default on); reading keys runs without a confirm tap, changing them still asks. "
+            + "Keys, base URLs, lock code changes, and unlock require the “Let MUI manage keys & passwords” switch (default on). Reading keys or base URLs always asks for a Reveal confirmation first and is never auto-sent; changing them also asks. "
             + "Never put a full API key, password, or lock code in the visible reply.";
     }
 
@@ -190,6 +192,10 @@ public final class AiControl {
             return "MUI wants to change the lock code to: " + v + "\n\nThis replaces the current code (default 0110 unless you already changed it). The app stores only a hash, not the code in logs.";
         }
         return "MUI wants to " + name.replace('_', ' ') + label(a) + ".";
+    }
+
+    public static boolean isKeyReadAction(String name) {
+        return "list_keys".equals(name) || "get_key".equals(name) || "get_base_url".equals(name);
     }
 
     static String keyName(Map<String, String> a) {

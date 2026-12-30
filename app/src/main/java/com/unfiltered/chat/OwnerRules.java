@@ -166,6 +166,27 @@ public final class OwnerRules {
         return FACT_DIGIT.matcher(reply).find() ? NO_LIVE : reply;
     }
 
+    // ---------------------------------------------------------------- (D) citations without a source
+    private static final Pattern SOURCE_CITATION = Pattern.compile(
+            "(?i)\\b(?:according to\\s+[A-Z][\\w .'-]{1,60}|as reported by\\s+[A-Z][\\w .'-]{1,60}"
+            + "|sources?\\s*:\\s*\\S+|citations?\\s*:\\s*\\S+|references?\\s*:\\s*\\S+"
+            + "|per\\s+[A-Z][A-Za-z0-9 .'-]{1,40}|\\[\\d{1,3}\\])");
+    public static final String NO_VERIFIED_SOURCE = "I don’t have a verified source for that.";
+
+    /** True when a reply cites a source or attribution without a verified web_search/read_page result behind it. */
+    public static boolean citesSource(String reply) {
+        return reply != null && SOURCE_CITATION.matcher(reply).find();
+    }
+
+    /**
+     * A reply that cites a source without a verified lookup is replaced with the honest sentence. A verified
+     * web_search/read_page result in this turn lets the reply keep its citation.
+     */
+    public static String guardSourceClaims(String reply, boolean verifiedSourceAvailable) {
+        if (reply == null || verifiedSourceAvailable) return reply;
+        return citesSource(reply) ? NO_VERIFIED_SOURCE : reply;
+    }
+
     /** "I haven't verified this." appended to spoken text when the reply carries the label. */
     public static String spoken(String plain, boolean unverified) {
         if (!unverified || plain == null) return plain;

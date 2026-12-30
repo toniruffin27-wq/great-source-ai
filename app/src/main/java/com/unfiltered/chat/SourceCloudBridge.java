@@ -53,7 +53,7 @@ public final class SourceCloudBridge {
             "Source Cloud \u2014 DeepSeek Chat (Live)",
             "Source Cloud \u2014 Llama 3.3 70B (Live)",
             "Source Cloud \u2014 Qwen 2.5 72B (Live)",
-            "Source Cloud \u2014 Grok 4.7 (Frontier \u00b7 Live)"};
+            "Source Cloud \u2014 Grok 4.7 (Frontier \u00b7 Bridged \u00b7 Live)"};
 
     public static final String[] ONEAI_UNCENSORED = {
             "deepseek-v4.1-flash-1214-uncensored:free",

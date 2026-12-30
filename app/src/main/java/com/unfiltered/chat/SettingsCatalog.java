@@ -70,6 +70,7 @@ final class SettingsCatalog {
         new Item("backup", DATA, "Back up chats & settings", "save file"),
         new Item("restore", DATA, "Restore from a backup", "load file"),
         new Item("usage", DATA, "Usage", "tokens cost"),
+        new Item("github", DATA, "GitHub issue reporting", "github pat token ecosystem issues source hub outbox"),
         new Item("boot", DATA, "Background runner after reboot", "boot notification"),
         new Item("about", DATA, "About Great Source AI", "version"),
         new Item("all_in_one", DATA, "All settings on one page", "classic full settings list save"),
