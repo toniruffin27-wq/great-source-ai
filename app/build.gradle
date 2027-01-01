@@ -1,4 +1,15 @@
 plugins { id 'com.android.application' }
+
+// Shared Source ecosystem release key. Release builds must be signed; there is no debug-key fallback.
+def signingProps = new Properties()
+def signingPropsFile = rootProject.file('signing.properties')
+if (signingPropsFile.exists()) signingPropsFile.withInputStream { signingProps.load(it) }
+def releaseKeystore = System.getenv('SIGNING_KEYSTORE') ?: signingProps['storeFile']
+def releaseStorePassword = System.getenv('SIGNING_STORE_PASSWORD') ?: signingProps['storePassword']
+def releaseKeyAlias = System.getenv('SIGNING_KEY_ALIAS') ?: signingProps['keyAlias']
+def releaseKeyPassword = System.getenv('SIGNING_KEY_PASSWORD') ?: signingProps['keyPassword'] ?: releaseStorePassword
+def hasReleaseSigning = [releaseKeystore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it != null && !it.trim().isEmpty() }
+
 android {
     namespace 'com.unfiltered.chat'
     compileSdk 34
@@ -24,14 +35,14 @@ android {
     buildFeatures { buildConfig true }
     lint { checkReleaseBuilds false; abortOnError false }   // v1.0.8: faster CI release builds (no lint pass)
     signingConfigs {
-        release {
-            // CI: keystore + passwords come from GitHub secrets (env). Local: optional gitignored signing.properties. Nothing secret is in git.
-            def sp = new Properties(); def spf = rootProject.file('signing.properties'); if (spf.exists()) spf.withInputStream { sp.load(it) }
-            def ksPath = System.getenv('SIGNING_KEYSTORE') ?: sp['storeFile'] ?: "${System.getProperty('user.home')}/.android/debug.keystore"
-            storeFile file(ksPath)
-            storePassword System.getenv('SIGNING_STORE_PASSWORD') ?: sp['storePassword']
-            keyAlias System.getenv('SIGNING_KEY_ALIAS') ?: sp['keyAlias'] ?: 'androiddebugkey'
-            keyPassword System.getenv('SIGNING_KEY_PASSWORD') ?: sp['keyPassword'] ?: System.getenv('SIGNING_STORE_PASSWORD') ?: sp['storePassword']
+        // CI: keystore + passwords come from GitHub secrets (env). Local: optional gitignored signing.properties.
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
     buildTypes {
@@ -41,10 +52,20 @@ android {
             shrinkResources false
             crunchPngs true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.release
+            if (hasReleaseSigning) signingConfig signingConfigs.release
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }
+}
+
+// A release build must fail clearly when signing secrets are absent.
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { task ->
+        task.project == project && task.name ==~ /(?i).*(assemble|bundle|package|sign).*release.*/
+    }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw new GradleException("Release signing secrets are missing. Set SIGNING_KEYSTORE, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD.")
+    }
 }
 
 dependencies {

@@ -45,7 +45,8 @@ final class ClipMaker {
     static final float ZOOM = 1.18f;
     static final int PICTURES = 3;
     static final String MOVIE_DIR = "Movies/GreatSourceAI/";
-    static final String KIND = "animated clip made from pictures (not true AI video)";
+    static final String KIND = "Local slideshow video (made on this tablet from pictures, not true AI video)";
+    static final int AUDIO_BITRATE = 96_000;
 
     interface Progress { void frame(int done, int total); }
 
@@ -170,8 +171,25 @@ final class ClipMaker {
         cv.drawBitmap(b, m, p);
     }
 
+    /** One encoded sample held until both the video and the audio tracks are ready. */
+    private static final class Sample {
+        final long pts;
+        final byte[] data;
+        final int flags;
+        final boolean audio;
+        Sample(long pts, byte[] data, int flags, boolean audio) { this.pts = pts; this.data = data; this.flags = flags; this.audio = audio; }
+    }
+
     /** Renders the clip into {@code out} (.mp4). Throws with a plain message on failure. */
     static void render(List<Bitmap> pics, File out, Progress prog) throws Exception {
+        render(pics, out, prog, null);
+    }
+
+    /**
+     * Renders the local slideshow video into {@code out} (.mp4). When narration PCM is given it is
+     * AAC-encoded and muxed with the video. If the tablet has no AAC encoder the video stays silent.
+     */
+    static void render(List<Bitmap> pics, File out, Progress prog, ClipNarrator.Pcm narration) throws Exception {
         if (pics == null || pics.isEmpty()) throw new Exception("no pictures to animate");
         int total = totalFrames();
         MediaFormat fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIZE, SIZE);
@@ -180,20 +198,19 @@ final class ClipMaker {
         fmt.setInteger(MediaFormat.KEY_FRAME_RATE, FPS);
         fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         MediaCodec enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-        MediaMuxer mux = null;
-        boolean started = false, muxStarted = false;
+        MediaFormat videoFormat = null;
+        List<Sample> videoSamples = new ArrayList<>();
+        boolean started = false;
         try {
             enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             enc.start(); started = true;
-            if (out.exists()) out.delete();
-            mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             Bitmap frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(frame);
             Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
             Matrix m = new Matrix();
             int[] px = new int[SIZE * SIZE];
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            int track = -1, fed = 0, written = 0;
+            int fed = 0;
             boolean inDone = false, outDone = false;
             long deadline = System.currentTimeMillis() + 10 * 60_000L;
             while (!outDone) {
@@ -223,31 +240,112 @@ final class ClipMaker {
                 }
                 int ox = enc.dequeueOutputBuffer(info, 10_000);
                 if (ox == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    track = mux.addTrack(enc.getOutputFormat());
-                    mux.start(); muxStarted = true;
+                    videoFormat = enc.getOutputFormat();
                 } else if (ox >= 0) {
                     ByteBuffer ob = enc.getOutputBuffer(ox);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0;
-                    if (info.size > 0 && ob != null && muxStarted) {
+                    if (info.size > 0 && ob != null && videoFormat != null) {
+                        byte[] data = new byte[info.size];
                         ob.position(info.offset); ob.limit(info.offset + info.size);
-                        mux.writeSampleData(track, ob, info);
-                        written++;
+                        ob.get(data);
+                        videoSamples.add(new Sample(info.presentationTimeUs, data, info.flags, false));
                     }
                     enc.releaseOutputBuffer(ox, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true;
                 }
             }
             frame.recycle();
-            if (written == 0) throw new Exception("the encoder wrote no frames");
+            if (videoSamples.isEmpty()) throw new Exception("the encoder wrote no frames");
         } finally {
             try { if (started) enc.stop(); } catch (Exception ignored) {}
             try { enc.release(); } catch (Exception ignored) {}
-            if (mux != null) {
-                try { if (muxStarted) mux.stop(); } catch (Exception ignored) {}
-                try { mux.release(); } catch (Exception ignored) {}
+        }
+        if (videoFormat == null) throw new Exception("the encoder gave no video format");
+
+        EncodedAac audio = null;
+        if (narration != null && narration.data != null && narration.data.length > 0) {
+            try { audio = encodeAac(narration); } catch (Throwable ignored) { audio = null; }
+        }
+        if (out.exists()) out.delete();
+        MediaMuxer mux = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        boolean muxStarted = false;
+        try {
+            int videoTrack = mux.addTrack(videoFormat);
+            int audioTrack = audio != null && audio.format != null ? mux.addTrack(audio.format) : -1;
+            mux.start(); muxStarted = true;
+            List<Sample> all = new ArrayList<>(videoSamples);
+            if (audioTrack >= 0) all.addAll(audio.samples);
+            all.sort((a, b) -> Long.compare(a.pts, b.pts));
+            for (Sample s : all) {
+                MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                bi.set(0, s.data.length, s.pts, s.flags);
+                mux.writeSampleData(s.audio ? audioTrack : videoTrack, ByteBuffer.wrap(s.data), bi);
             }
+        } finally {
+            try { if (muxStarted) mux.stop(); } catch (Exception ignored) {}
+            try { mux.release(); } catch (Exception ignored) {}
         }
         if (!out.exists() || out.length() < 1000) throw new Exception("the clip file came out empty");
+    }
+
+    private static final class EncodedAac {
+        MediaFormat format;
+        final List<Sample> samples = new ArrayList<>();
+    }
+
+    /** Encodes 16-bit mono PCM to AAC-LC frames, ready to mux with the video. */
+    private static EncodedAac encodeAac(ClipNarrator.Pcm pcm) throws Exception {
+        MediaFormat af = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, 1);
+        af.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+        af.setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE);
+        af.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
+        MediaCodec enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+        boolean started = false;
+        try {
+            enc.configure(af, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            enc.start(); started = true;
+            EncodedAac out = new EncodedAac();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            int offset = 0;
+            boolean inDone = false, outDone = false;
+            long deadline = System.currentTimeMillis() + 60_000L;
+            while (!outDone) {
+                if (System.currentTimeMillis() > deadline) throw new Exception("the voice encoder stopped responding");
+                if (!inDone) {
+                    int ix = enc.dequeueInputBuffer(10_000);
+                    if (ix >= 0) {
+                        ByteBuffer ib = enc.getInputBuffer(ix);
+                        int n = Math.min(4096, pcm.data.length - offset);
+                        boolean last = offset + n >= pcm.data.length;
+                        ib.clear();
+                        if (n > 0) ib.put(pcm.data, offset, n);
+                        long pts = offset / 2L * 1_000_000L / pcm.sampleRate;
+                        enc.queueInputBuffer(ix, 0, n, pts, last ? MediaCodec.BUFFER_FLAG_END_OF_STREAM : 0);
+                        offset += n;
+                        if (last) inDone = true;
+                    }
+                }
+                int ox = enc.dequeueOutputBuffer(info, 10_000);
+                if (ox == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    out.format = enc.getOutputFormat();
+                } else if (ox >= 0) {
+                    ByteBuffer ob = enc.getOutputBuffer(ox);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0;
+                    if (info.size > 0 && ob != null && out.format != null) {
+                        byte[] data = new byte[info.size];
+                        ob.position(info.offset); ob.limit(info.offset + info.size);
+                        ob.get(data);
+                        out.samples.add(new Sample(info.presentationTimeUs, data, 0, true));
+                    }
+                    enc.releaseOutputBuffer(ox, false);
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outDone = true;
+                }
+            }
+            return out.samples.isEmpty() ? null : out;
+        } finally {
+            try { if (started) enc.stop(); } catch (Exception ignored) {}
+            try { enc.release(); } catch (Exception ignored) {}
+        }
     }
 
     /** BT.601 limited range, into whatever plane layout the codec gave us. */

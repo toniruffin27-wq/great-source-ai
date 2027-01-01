@@ -40,6 +40,12 @@ Status: JVM unit tests and the Android debug build pass locally. **UNTESTED on p
   card fields need another confirm tap. It is off until you turn it on in Android Settings.
 - **Pictures and web tools:** FLUX pictures through Cloudflare when credentials are set, else the free no-key
   picture service. Paid image models are not used. Web tools and web pictures use HTTPS and follow the allowlist.
+- **Local slideshow video:** say or type "make a video of …" to plan a three-scene storyboard, draw the scenes,
+  and render an 8-second local slideshow video on the tablet (MediaCodec/MediaMuxer), with optional tablet TTS
+  voice narration. The output is labeled "Local slideshow video", not true AI video.
+- **Reply modes:** the composer mode chip cycles Grounded, Imaginative and Think. Grounded stays with verified
+  facts, Imaginative asks the model to mark speculation with `[Speculation]` and keep it apart from verified
+  facts, and Think shows short step-by-step reasoning before the answer.
 - **Ecosystem:** Source Hub issue reports, SourceBots handoff to a named bot, SEVZ handoff, and shared Source
   message contracts in [docs/ecosystem/schemas.json](docs/ecosystem/schemas.json). SourceBots bot list/delete works
   over `127.0.0.1:8097` when the SourceBots runtime token is pasted once.

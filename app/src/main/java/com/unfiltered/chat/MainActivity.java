@@ -680,6 +680,11 @@ public class MainActivity extends Activity implements Reply.Host {
         modelChip.setContentDescription("Choose the chat model");
         modelChip.setOnClickListener(this::showModelPicker);
         tools.addView(modelChip, pillParams());
+        // v1.1.0: reply mode chip (Grounded / Imaginative / Think).
+        modePill = pill(PersonaModes.DEFAULT.label, false);
+        modePill.setOnClickListener(v -> { haptic(v); cyclePersonaMode(); });
+        tools.addView(modePill, pillParams());
+        refreshModePill();
         filesChip = pill("", true);   // v1.0.15: pending files (8 x 25 MB)
         filesChip.setVisibility(View.GONE);
         filesChip.setOnClickListener(v -> { pendingFileNames.clear(); pendingFileTexts.clear(); pendingFileBytes = 0; updateFilesChip(); toast("Files removed"); });
@@ -1429,6 +1434,7 @@ public class MainActivity extends Activity implements Reply.Host {
 
     private TextView brainPill;
     private TextView routePill;
+    private TextView modePill;
 
     private String currentBrainMode() {
         return SevBrain.modeOf(prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS), prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
@@ -1449,6 +1455,21 @@ public class MainActivity extends Activity implements Reply.Host {
         prefs.edit().putBoolean(SevBrain.PREF_ALWAYS, sw[0]).putBoolean(SevBrain.PREF_FALLBACK, sw[1]).apply();
         refreshBrainPill();
         toast(SevBrain.pillExplain(next));
+    }
+
+    /** v1.1.0: Grounded / Imaginative / Think reply mode. The next reply uses it. */
+    private void refreshModePill() {
+        if (modePill == null) return;
+        PersonaModes.Mode m = PersonaModes.parse(prefs.getString(PersonaModes.PREF_KEY, "grounded"));
+        modePill.setText(m.label);
+        modePill.setContentDescription("Reply mode: " + PersonaModes.explain(m) + " Tap to switch.");
+    }
+
+    private void cyclePersonaMode() {
+        PersonaModes.Mode next = PersonaModes.next(PersonaModes.parse(prefs.getString(PersonaModes.PREF_KEY, "grounded")));
+        prefs.edit().putString(PersonaModes.PREF_KEY, next.name().toLowerCase(Locale.US)).apply();
+        refreshModePill();
+        toast(PersonaModes.explain(next));
     }
 
     /** v1.1.0: Cloud (default) / Local / Auto. Local never sends prompts to the cloud. */
@@ -2265,6 +2286,8 @@ public class MainActivity extends Activity implements Reply.Host {
                 : ContextTrim.trim(turns, CLOUD_HISTORY_CHARS, CLOUD_SUMMARY_CHARS, 4);
         int startAt = trimmed.firstKept < idx.size() ? idx.get(trimmed.firstKept) : end;
         StringBuilder full = new StringBuilder(PERSONA).append("\n\n").append(CONVERSATION_FLOW).append("\n\n");
+        PersonaModes.Mode replyMode = PersonaModes.parse(prefs.getString(PersonaModes.PREF_KEY, "grounded"));
+        full.append(PersonaModes.prompt(replyMode)).append("\n\n");
         if (sys != null && !sys.trim().isEmpty()) full.append(sys.trim()).append("\n\n");
         full.append(nowLine()).append("\n\n");
         String mem = memoryOn() ? Memory.promptBlock(this) : "";   // v1.0.15: global Memory opt-in/opt-out
@@ -7005,42 +7028,52 @@ public class MainActivity extends Activity implements Reply.Host {
         if (r.animateLast) {
             final byte[] last = lastPictureBytes();
             if (last == null) { addSystem("There's no picture to animate yet. Ask me to draw one first, or say \"make a video of\" something.", null); return; }
-            showThemed(themedDialog("Animate your last picture?")
-                    .setView(dialogText("Makes an 8-second animated clip from that picture here on the tablet: slow zoom and pan, 1024×1024, 30 fps, no sound. No FLUX calls and nothing is spent.\n\nThis is an animated clip made from a picture, not true AI video."))
-                    .setPositiveButton("Make clip", (d, w) -> startClip(null, Collections.singletonList(last), "your last picture"))
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.addView(dialogText("Makes a " + ClipStoryboard.LABEL + " from that picture here on the tablet: slow zoom and pan, 1024×1024, 30 fps, 8 seconds. No FLUX calls and nothing is spent.\n\nThis is a local slideshow video, not true AI video."));
+            final CheckBox narr = checkbox(box, "Add voice narration (tablet TTS)", false);
+            showThemed(themedDialog("Make a local slideshow video?")
+                    .setView(box)
+                    .setPositiveButton("Make video", (d, w) -> startClip(null, Collections.singletonList(last), "your last picture", narr.isChecked()))
                     .setNegativeButton("Cancel", null));
             return;
         }
         final String prompt = r.prompt;
         if (ClipMaker.adult(prompt)) { addSystem(ClipMaker.ADULT_REFUSAL, null); return; }
         if (NetPolicy.privateMode()) { addSystem("Private mode is on, so picture creation is paused.", null); return; }
-        showThemed(themedDialog("Make an animated clip?")
-                .setView(dialogText("Prompt: " + prompt + "\n\nDraws " + ClipMaker.PICTURES + " FLUX.1 schnell pictures (1024×1024, Cloudflare Workers AI free tier), then animates them here on the tablet: slow zoom and pan with 1-second crossfades, 8 seconds, 30 fps, no sound. Saved to Movies/GreatSourceAI.\n\nThis is an animated clip made from pictures, not true AI video."))
-                .setPositiveButton("Make clip", (d, w) -> startClip(prompt, null, prompt))
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(dialogText("Prompt: " + prompt + "\n\nStoryboard: " + ClipMaker.PICTURES + " scenes drawn with FLUX.1 schnell (1024×1024, Cloudflare Workers AI free tier), then made into a local slideshow video here on the tablet: slow zoom and pan with 1-second crossfades, 8 seconds, 30 fps. Saved to Movies/GreatSourceAI.\n\nThis is a local slideshow video made from pictures, not true AI video."));
+        final CheckBox narr = checkbox(box, "Add voice narration (tablet TTS)", false);
+        showThemed(themedDialog("Make a local slideshow video?")
+                .setView(box)
+                .setPositiveButton("Make video", (d, w) -> startClip(prompt, null, prompt, narr.isChecked()))
                 .setNegativeButton("Cancel", null));
     }
 
-    private void startClip(final String prompt, final List<byte[]> given, final String alt) {
+    private void startClip(final String prompt, final List<byte[]> given, final String alt, final boolean narrate) {
         if (busy || chat == null) return;
         final ChatStore.Chat owner = chat;
-        final TextView pending = addStatus(given == null ? "Drawing picture 1 of " + ClipMaker.PICTURES + " for your clip…" : "Animating your picture…");
+        final TextView pending = addStatus(given == null ? "Planning the storyboard and drawing picture 1 of " + ClipMaker.PICTURES + "…" : "Making your local slideshow video…");
         setBusy(true);
         new Thread(() -> {
             String err = null;
             File out = null;
             Uri saved = null;
             int used = 0;
+            boolean narratedVoice = false;
             List<String> picErrs = new ArrayList<>();
             List<Bitmap> pics = new ArrayList<>();
             try {
                 if (given != null) {
                     for (byte[] b : given) { Bitmap bm = ClipMaker.square(b); if (bm != null) pics.add(bm); }
                 } else {
+                    List<String> scenes = ClipStoryboard.scenePrompts(prompt);
                     for (int i = 0; i < ClipMaker.PICTURES; i++) {
                         final int k = i + 1;
-                        ui.post(() -> pending.setText("Drawing picture " + k + " of " + ClipMaker.PICTURES + " for your clip…"));
+                        ui.post(() -> pending.setText("Drawing storyboard scene " + k + " of " + ClipMaker.PICTURES + "…"));
                         try {
-                            Drawn fr = drawPicture(prompt);   // v1.0.19: Source Cloud AI Bridge FLUX first
+                            Drawn fr = drawPicture(scenes.get(i));   // v1.0.19: Source Cloud AI Bridge FLUX first
                             Bitmap bm = ClipMaker.square(fr.data);
                             if (bm == null) throw new Exception("picture didn't decode");
                             pics.add(bm);
@@ -7050,31 +7083,42 @@ public class MainActivity extends Activity implements Reply.Host {
                 }
                 if (pics.isEmpty()) throw new Exception(picErrs.isEmpty() ? "no picture to animate" : "I couldn't make the pictures for the clip: " + picErrs.get(0));
                 used = pics.size();
+                ClipNarrator.Pcm voice = null;
+                if (narrate) {
+                    ui.post(() -> pending.setText("Making voice narration…"));
+                    List<String> lines = given != null
+                            ? Collections.singletonList("A short local slideshow video made from your picture.")
+                            : ClipStoryboard.narrationLines(prompt);
+                    voice = ClipNarrator.narrate(this, lines, ClipMaker.totalFrames() * 1000L / ClipMaker.FPS);
+                }
+                narratedVoice = voice != null;
                 String name = ClipMaker.clipName();
                 out = store.mediaFile(name);
+                ClipNarrator.Pcm voiceTrack = voice;
                 ClipMaker.render(pics, out, (done, total) -> {
                     if (done % 15 == 0 || done == total) {
                         final int pct = done * 100 / total;
-                        ui.post(() -> pending.setText("Animating on the tablet… " + pct + "%"));
+                        ui.post(() -> pending.setText("Rendering your local slideshow video… " + pct + "%"));
                     }
-                });
+                }, voiceTrack);
                 try { saved = ClipMaker.saveToMovies(this, out); } catch (Exception ex) { picErrs.add("Gallery save: " + errText(ex)); }
             } catch (Exception ex) { err = errText(ex); if (out != null) out.delete(); out = null; }
             catch (OutOfMemoryError oom) { err = "not enough memory to animate the clip"; out = null; }
             finally { for (Bitmap b : pics) try { b.recycle(); } catch (Exception ignored) {} }
             final String fe = err; final File fout = out; final Uri fu = saved; final int n = used;
             final String note = picErrs.isEmpty() ? null : picErrs.get(0);
+            final boolean narrated = narratedVoice;
             ui.post(() -> {
                 setBusy(false);
                 messageList.removeView(pending);
                 if (fout == null) { store.save(owner); addSystem("Clip error: " + fe, null); return; }
-                finishClip(owner, fout, fu, alt, n, note);
+                finishClip(owner, fout, fu, alt, n, note, narrated);
             });
         }, "clip").start();
     }
 
     /** Adds the clip to the chat and pops up the same glowing card. */
-    private void finishClip(ChatStore.Chat owner, File fout, Uri gallery, String alt, int pictures, String note) {
+    private void finishClip(ChatStore.Chat owner, File fout, Uri gallery, String alt, int pictures, String note, boolean narrated) {
         ChatStore.Message vm = new ChatStore.Message("video", alt);
         vm.media = fout.getName();
         try {
@@ -7082,8 +7126,9 @@ public class MainActivity extends Activity implements Reply.Host {
             if (gallery != null) vm.extra.put("galleryUri", gallery.toString());
         } catch (Exception ignored) {}
         ChatStore.Message say = new ChatStore.Message("assistant",
-                "Here's your animated clip made from " + pictures + (pictures == 1 ? " picture" : " pictures")
-                + " (zoom, pan and crossfades on the tablet, not true AI video): 8 seconds, 1024×1024, 30 fps, no sound."
+                "Here's your " + ClipStoryboard.LABEL + " made from " + pictures + (pictures == 1 ? " picture" : " storyboard scenes")
+                + " (on the tablet, not true AI video): 8 seconds, 1024×1024, 30 fps"
+                + (narrated ? ", with voice narration." : ", silent.")
                 + (gallery != null ? " It's saved in Movies/GreatSourceAI." : "")
                 + (note != null && pictures < ClipMaker.PICTURES ? " Note: " + note : ""));
         owner.messages.add(vm);
@@ -7143,10 +7188,10 @@ public class MainActivity extends Activity implements Reply.Host {
         vv.setVideoPath(f.getAbsolutePath());
         vv.setOnPreparedListener(mp -> { mp.setLooping(true); try { mp.setVolume(0f, 0f); } catch (Exception ignored) {} vv.start(); });
         vv.setOnErrorListener((mp, what, extra) -> { cap.setText("Couldn't play this clip (" + what + ")."); return true; });
-        vv.setContentDescription("Animated clip: " + alt + ". Made from pictures, not true AI video. Double tap for full screen.");
+        vv.setContentDescription("Local slideshow video: " + alt + ". Made from pictures, not true AI video. Double tap for full screen.");
         vv.setOnClickListener(v -> clipFullScreen(f, alt));
         box.addView(vv, new LinearLayout.LayoutParams(dp(300), dp(300)));
-        cap.setText("“" + alt + "”  ·  animated clip made from pictures");
+        cap.setText("“" + alt + "”  ·  Local slideshow video (made from pictures)");
         cap.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         box.addView(cap);
         HorizontalScrollView sc = new HorizontalScrollView(this);
@@ -7206,7 +7251,7 @@ public class MainActivity extends Activity implements Reply.Host {
         final VideoView vv = new VideoView(this);
         vv.setVideoPath(f.getAbsolutePath());
         vv.setOnPreparedListener(mp -> { mp.setLooping(true); try { mp.setVolume(0f, 0f); } catch (Exception ignored) {} vv.start(); });
-        vv.setContentDescription("Animated clip full screen: " + alt);
+        vv.setContentDescription("Local slideshow video full screen: " + alt);
         root.addView(vv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         Button close = PictureCard.pill(this, pictureHost(), "Close", false);
         close.setOnClickListener(v -> { vv.stopPlayback(); d.dismiss(); });
@@ -7228,7 +7273,7 @@ public class MainActivity extends Activity implements Reply.Host {
         if (clips.isEmpty()) {
             box.addView(dialogText("No clips in Movies/GreatSourceAI yet. Say \"make a video of …\" or \"animate my last picture\"."));
         } else {
-            box.addView(dialogTextSmall("Recent animated clips in Movies/GreatSourceAI (made from pictures, not true AI video)."));
+            box.addView(dialogTextSmall("Recent local slideshow videos in Movies/GreatSourceAI (made from pictures, not true AI video)."));
             int shown = 0;
             for (ClipMaker.Clip k : clips) {
                 if (shown++ >= 10) break;
@@ -7267,14 +7312,14 @@ public class MainActivity extends Activity implements Reply.Host {
             }
             try {
                 File out = store.mediaFile(ClipMaker.clipName());
-                ClipMaker.render(pics, out, null);
+                ClipMaker.render(pics, out, null, null);
                 File ext = getExternalFilesDir(null);
                 if (ext != null) ChatStore.write(new File(ext, "test-clip.mp4"), ChatStore.read(out));
                 Uri g = null;
                 try { g = ClipMaker.saveToMovies(this, out); } catch (Exception e) { Log.i("GSAI-TEST", "clip gallery save failed " + e); }
                 Log.i("GSAI-TEST", "clip ok bytes=" + out.length() + " ms=" + (SystemClock.uptimeMillis() - t0) + " gallery=" + (g != null));
                 final Uri fg = g;
-                ui.post(() -> finishClip(chat, out, fg, "test clip", Math.max(1, n), null));
+                ui.post(() -> finishClip(chat, out, fg, "test clip", Math.max(1, n), null, false));
             } catch (Throwable e) { Log.e("GSAI-TEST", "clip failed", e); }
         }, "clip-test").start();
     }
