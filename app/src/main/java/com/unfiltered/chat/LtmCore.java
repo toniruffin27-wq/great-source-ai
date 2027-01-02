@@ -119,6 +119,7 @@ final class LtmCore {
         if (EcosystemPins.SEVZ.equals(app)) return "SEVZ";
         if (EcosystemPins.SOURCEBOTS.equals(app)) return "SourceBots";
         if (EcosystemPins.SOURCEHUB.equals(app)) return "SourceHub";
+        if (EcosystemPins.SOURCEMUSIC.equals(app)) return "Source Music";
         if (EcosystemPins.GSAI.equals(app) || app == null || app.isEmpty()) return "Great Source AI";
         return app;
     }

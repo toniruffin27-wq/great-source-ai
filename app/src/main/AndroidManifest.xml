@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- v1.0.15 Streamline: SEVZ ecosystem auth broker (signature-level; granted only when the apps share the release key) -->
+    <permission android:name="com.sourceai.permission.ECOSYSTEM_AUTH" android:protectionLevel="signature" />
     <uses-permission android:name="com.sourceai.permission.ECOSYSTEM_AUTH" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -16,6 +17,7 @@
         <package android:name="com.sourcebots.app" />
         <package android:name="com.sourceai.sevz" />
         <package android:name="com.source.hub" />
+        <package android:name="com.sourcemusic.app" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -116,6 +118,8 @@
         </receiver>
         <provider android:name=".ApkProvider" android:authorities="com.unfiltered.chat.apk"
             android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".EcosystemProvider" android:authorities="com.unfiltered.chat.ecosystem"
+            android:exported="true" android:permission="com.sourceai.permission.ECOSYSTEM_AUTH" />
         <receiver android:name=".UsageWidget" android:exported="true" android:label="@string/widget_usage_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

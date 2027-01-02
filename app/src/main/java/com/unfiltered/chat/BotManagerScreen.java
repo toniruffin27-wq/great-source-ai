@@ -77,7 +77,7 @@ final class BotManagerScreen extends FrameLayout {
         LinearLayout tokenRow = new LinearLayout(c);
         tokenRow.setGravity(Gravity.CENTER_VERTICAL);
         final EditText tok = new EditText(c);
-        tok.setHint("SourceBots runtime token (Settings \u203A Bot runtime)");
+        tok.setHint("SourceBots runtime token (auto-linked; paste only to override)");
         tok.setHintTextColor(th.hint);
         tok.setTextColor(th.fieldText);
         tok.setSingleLine(true);
@@ -92,6 +92,10 @@ final class BotManagerScreen extends FrameLayout {
         svp.leftMargin = LuxeUi.dp(c, 8);
         tokenRow.addView(save, svp);
         col.addView(tokenRow);
+        TextView tokenNote = LuxeUi.text(c, th, "The runtime token comes from SourceBots automatically when SourceBots is installed. Save an override here, or leave it blank and Save to return to automatic linking.", LuxeTokens.T_CAPTION, false);
+        tokenNote.setTextColor(th.hint);
+        tokenNote.setPadding(LuxeUi.dp(c, 4), LuxeUi.dp(c, 6), 0, LuxeUi.dp(c, 4));
+        col.addView(tokenNote);
 
         ScrollView sv = new ScrollView(c);
         list = new LinearLayout(c);

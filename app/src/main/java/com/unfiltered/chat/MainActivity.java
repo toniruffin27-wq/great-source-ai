@@ -412,7 +412,7 @@ public class MainActivity extends Activity implements Reply.Host {
         restoreWindowState(savedInstanceState);   // v1.0.16 split screen / pop-up / DeX keep chat + draft
         final long tTabs = SystemClock.uptimeMillis();
         // v1.0.14: process-lifetime unlock. Activity recreation (DeX, Multi-Window, rotation) never re-asks for the code.
-        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); ensureTrust(); ui.post(this::resumeQueuedTurns); }
+        if (skipLockOnRecreate || BuildConfig.TEST_HOOKS || PinSession.isUnlocked()) { skipLockOnRecreate = false; locked = false; lockView.setVisibility(View.GONE); setPagesLocked(false); ensureTrust(); ui.post(this::resumeQueuedTurns); ui.post(this::maybePromptMuiAccessibility); }
         else showLock();
         handleIntent(getIntent());
         handleTestIntent(getIntent());
@@ -1067,8 +1067,16 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private final BotManagerScreen.Host botHost = new BotManagerScreen.Host() {
-        @Override public String sourceBotsToken() { return prefs.getString("sourceBotsToken", ""); }
-        @Override public void saveSourceBotsToken(String token) { prefs.edit().putString("sourceBotsToken", token).apply(); actionPopup("Token saved on this tablet"); }
+        @Override public String sourceBotsToken() {
+            String own = prefs.getString("sourceBotsToken", "");
+            if (own != null && !own.trim().isEmpty()) return own.trim();
+            return EcosystemTokenSync.sourceBotsRuntimeToken(MainActivity.this);
+        }
+        @Override public void saveSourceBotsToken(String token) {
+            String t = token == null ? "" : token.trim();
+            prefs.edit().putString("sourceBotsToken", t).apply();
+            actionPopup(t.isEmpty() ? "Override cleared: using SourceBots automatically" : "Token override saved on this tablet");
+        }
         @Override public TrustTokens.Verdict deleteVerdict() {
             if (locked || sTrust == null) return TrustTokens.Verdict.DENY;
             return sTrust.check(sTrustToken, EcosystemClient.DELETE_SCOPE, PinSession.isUnlocked() || BuildConfig.TEST_HOOKS);
@@ -1685,6 +1693,7 @@ public class MainActivity extends Activity implements Reply.Host {
         PinSession.markUnlocked();
         ensureTrust();
         locked = false;
+        ui.postDelayed(this::maybePromptMuiAccessibility, 400);
         if (lockMsg != null) lockMsg.setText("");
         if (lockView != null) lockView.setVisibility(View.GONE);
         setPagesLocked(false);
@@ -2181,6 +2190,22 @@ public class MainActivity extends Activity implements Reply.Host {
         if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "submit source=" + (typed ? "typed" : source == SRC_TALK ? "talk" : "live") + " live=" + live + " busy=" + busy + " chat=" + chat.id);
         if (live) dialogue.userSaid(text);
         if (busy && typed) return false;   // the SEND button is STOP while a reply streams
+        // Source Music handoff: "play X on Source Music" / "send this to Source Music" never goes to the chat model.
+        final MusicHandoff.Request musicCmd = attach == null ? MusicHandoff.parse(text) : null;
+        if (musicCmd != null) {
+            if (typed) { haptic(send); input.setText(""); chat.draft = ""; }
+            String lastReply = null, prevUser = null;
+            for (int k = chat.messages.size() - 1; k >= 0; k--) {
+                ChatStore.Message mm = chat.messages.get(k);
+                if (lastReply == null && "assistant".equals(mm.role)) lastReply = Reply.plain(mm.text);
+                if (prevUser == null && "user".equals(mm.role)) prevUser = mm.text;
+                if (lastReply != null && prevUser != null) break;
+            }
+            sendToSourceMusic(MusicHandoff.content(musicCmd, lastReply, prevUser));
+            if (live) dialogueResume();
+            else if (source == SRC_TALK && talkActive) ui.postDelayed(this::talkListen, 400);
+            return true;
+        }
         // v1.0.9: "send that to my bot Robert" goes to SourceBots, never to the chat model
         final BotCommand.Parsed botCmd = attach == null ? BotCommand.parse(text) : null;
         if (botCmd != null && botCmd.botName.matches("(?i)sev|sevz|sev z")) {   // v1.0.11: "send that to Sev" -> Sevz (SEND_TO_SEV)
@@ -3694,6 +3719,16 @@ public class MainActivity extends Activity implements Reply.Host {
     private void handleIntent(Intent i) {
         if (i == null) return;
         String a = i.getAction();
+        if (MusicHandoff.ACTION.equals(a)) {
+            String q = i.getStringExtra(MusicHandoff.EXTRA_QUERY);
+            if (q != null && !q.trim().isEmpty()) {
+                pendingMusicQuery = q.trim();
+                pendingAction = MusicHandoff.ACTION;
+            }
+            i.setAction(null);
+            if (!locked) runPendingAction();
+            return;
+        }
         if (EcosystemEvents.ACTION_HANDOFF.equals(a)) {
             String caller = bridgeCaller(i);
             String raw = i.getStringExtra(EcosystemEvents.EXTRA_HANDOFF);
@@ -3737,6 +3772,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     private String sharedText;
+    private String pendingMusicQuery;
     private Uri sharedImage;
     private ArrayList<Uri> sharedMedia;
 
@@ -3767,6 +3803,11 @@ public class MainActivity extends Activity implements Reply.Host {
             showChat(c);
             input.setText(t);
             onSend();
+            return;
+        }
+        if (MusicHandoff.ACTION.equals(a)) {
+            String q = pendingMusicQuery; pendingMusicQuery = null;
+            if (q != null && !q.isEmpty()) sendToSourceMusic(q);
             return;
         }
         if ("send".equals(a)) {
@@ -5403,7 +5444,7 @@ public class MainActivity extends Activity implements Reply.Host {
             case "mui_control": return onOff(prefs.getBoolean("muiControl", true));
             case "mui_secrets": return onOff(prefs.getBoolean("muiManageSecrets", true));
             case "web_tools": return onOff(prefs.getBoolean("webTools", true));
-            case "accessibility": return "Android Accessibility settings";
+            case "accessibility": return muiAccessibilityEnabled() ? "On" : "Off (tap to turn on)";
             case "sev_fallback": return onOff(prefs.getBoolean(SevBrain.PREF_FALLBACK, SevBrain.DEFAULT_FALLBACK));
             case "sev_always": return onOff(prefs.getBoolean(SevBrain.PREF_ALWAYS, SevBrain.DEFAULT_ALWAYS));
             case "memory": return Memory.all(this).size() + " remembered";
@@ -5428,7 +5469,7 @@ public class MainActivity extends Activity implements Reply.Host {
             case "backup": return "Save chats & settings to a file";
             case "restore": return "Load a backup file";
             case "usage": return "Tokens and cost";
-            case "github": return GitHubPatStore.has(this) ? "PAT saved in Keystore" : "Not connected";
+            case "github": return GitHubPatStore.sourceLabel(this);
             case "boot": return onOff(prefs.getBoolean("startOnBoot", false));
             case "about": return "Version " + ReleaseInfo.VERSION;
             case "all_in_one": return "The classic Settings list with Save / Cancel";
@@ -5510,17 +5551,15 @@ public class MainActivity extends Activity implements Reply.Host {
                 smallButton(box, "Add $10 OpenRouter credit (opens openrouter.ai in your browser)\u2026", v -> openCredits());
                 break;
             case "accessibility":
-                box.addView(dialogText("Turn on Great Source AI in Android Accessibility, then MUI can use other apps with your confirm."));
-                smallButton(box, "Other apps (Accessibility)\u2026", v -> {
-                    toast("Turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm.");
-                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings \u2192 Accessibility and turn on Great Source AI"); }
-                });
+                box.addView(dialogText("MUI controls are on by default. Android needs one switch from you: turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm."));
+                box.addView(dialogText("Status: " + (muiAccessibilityEnabled() ? "On" : "Off")));
+                smallButton(box, "Open Accessibility settings\u2026", v -> openMuiAccessibilitySettings());
                 break;
             case "local_think": boolSettingPage(box, "On-device model: think step by step first (slower; shows Thoughts)", "localThink", false, null); break;
             case "followups": boolSettingPage(box, "Suggest follow-up questions after replies", "followups", true, null); break;
             case "auto_read": boolSettingPage(box, "Read every reply aloud automatically", "autoRead", false, null); break;
-            case "mui_control": boolSettingPage(box, "Let MUI control this app (hidden action tags, with confirms for delete/share/spend)", "muiControl", true, null); break;
-            case "mui_secrets": boolSettingPage(box, "Let MUI manage keys & passwords", "muiManageSecrets", true, null); break;
+            case "mui_control": boolSettingPage(box, "Let MUI control this app (on by default; confirms for delete/share/spend)", "muiControl", true, null); break;
+            case "mui_secrets": boolSettingPage(box, "Let MUI manage keys & passwords (on by default)", "muiManageSecrets", true, null); break;
             case "web_tools": boolSettingPage(box, "Web tools: MUI may search the whole web and read https pages (blocked in Private mode)", "webTools", true, null); break;
             case "bg_anim": boolSettingPage(box, "Moving background (pulsing sun / shimmering moon). Off, or Android \u201CRemove animations\u201D, draws a still sky.", "bgAnim", true,
                         () -> { if (sky != null) sky.setAllowMotion(prefs.getBoolean("bgAnim", true)); }); break;
@@ -5792,10 +5831,7 @@ public class MainActivity extends Activity implements Reply.Host {
         final CheckBox webTools = checkbox(box, "Web tools: MUI may search the whole web and read https pages (blocked in Private mode)", prefs.getBoolean("webTools", true));
         final CheckBox bgAnim = checkbox(box, "Moving background (pulsing sun / shimmering moon). Off, or Android “Remove animations”, draws a still sky.", prefs.getBoolean("bgAnim", true));
         final CheckBox boot = checkbox(box, "Start the background runner after reboot (off by default; shows a notification)", prefs.getBoolean("startOnBoot", false));
-        smallButton(box, "Other apps (Accessibility)…", v -> {
-            toast("Turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm.");
-            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } catch (Exception e) { toast("Open Settings → Accessibility and turn on Great Source AI"); }
-        });
+        smallButton(box, "Other apps (Accessibility)…", v -> openMuiAccessibilitySettings());
         // accent picker
         final String[] accentHold = { chat != null ? Accent.ofChat(chat) : Accent.DEFAULT };
         final Button accentBtn = smallButton(box, "This chat's color: " + Accent.get(accentHold[0]).label, null);
@@ -6219,7 +6255,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voices", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
-                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots", "Hand off to Source Hub"};
+                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots", "Hand off to Source Hub", "Send to Source Music"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -6246,6 +6282,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 22: handOff(EcosystemPins.SEVZ); break;
                 case 23: handOff(EcosystemPins.SOURCEBOTS); break;
                 case 24: handOff(EcosystemPins.SOURCEHUB); break;
+                case 25: sendToSourceMusic(musicRequestText()); break;
                 case 19: prefs.edit().putBoolean("railDocked", !prefs.getBoolean("railDocked", true)).apply(); applySidebar(); break;
                 default: stopTalk(); showLock(); break;
             }
@@ -7739,15 +7776,17 @@ public class MainActivity extends Activity implements Reply.Host {
     /** Settings > GitHub issue reporting. PAT is masked, stored in Keystore, never logged or backed up. */
     private void showGitHubSettings() {
         LinearLayout box = subBox();
-        box.addView(dialogTextSmall("Optional. A fine-grained GitHub PAT for toniruffin27-wq (the five Source repos): Contents read/write, Issues read/write, Pull requests read/write, Actions read/write, and Workflows read/write if you dispatch workflows. The token is stored in Android Keystore, never shown again, never logged and never put in backups. Password auth is never used."));
-        box.addView(dialogText("Status: " + (GitHubPatStore.has(this) ? "PAT saved in Keystore" : "Not connected") + "\nQueued issues: " + EcoIssueReporter.pendingCount(this)));
-        final EditText pat = field(box, "GitHub PAT (masked)", "", true);
+        box.addView(dialogTextSmall("No paste needed when Source Hub, SourceBots or another Source app already has a GitHub PAT: Great Source AI links to it automatically. To add or change it, save a fine-grained PAT for toniruffin27-wq (the five Source repos): Contents read/write, Issues read/write, Pull requests read/write, Actions read/write, and Workflows read/write if you dispatch workflows. The token is stored in Android Keystore, never shown again, never logged and never put in backups. Password auth is never used."));
+        box.addView(dialogText("Status: " + GitHubPatStore.sourceLabel(this) + "\nQueued issues: " + EcoIssueReporter.pendingCount(this)));
+        smallButton(box, "Check automatic token now", v -> { toast(GitHubPatStore.sourceLabel(this)); refreshSettingsSummaries(); EcoIssueReporter.flushAsync(this); });
+        final EditText pat = field(box, "GitHub PAT override (masked)", "", true);
         smallButton(box, "Save PAT in Keystore", v -> {
             String value = pat.getText().toString().trim();
             if (!GitHubPatStore.set(this, value)) { toast("That does not look like a GitHub PAT, or Keystore is unavailable"); return; }
             pat.setText("");
             toast("GitHub PAT saved in Keystore");
             EcoIssueReporter.flushAsync(this);
+            refreshSettingsSummaries();
         });
         smallButton(box, "Test saved PAT (GET /user)", v -> {
             if (!GitHubPatStore.has(this)) { toast("No PAT saved"); return; }
@@ -7770,11 +7809,69 @@ public class MainActivity extends Activity implements Reply.Host {
             }, "gh-pat-test").start();
         });
         smallButton(box, "Send queued issues now", v -> { EcoIssueReporter.flushAsync(this); toast("Checking the issue queue\u2026"); });
-        smallButton(box, "Remove saved PAT", v -> showThemed(themedDialog("Remove GitHub PAT?")
-                .setView(dialogText("Issue events will stay in the local outbox until you add a PAT again."))
-                .setPositiveButton("Remove", (d, w) -> { GitHubPatStore.clear(this); toast("GitHub PAT removed"); refreshSettingsSummaries(); })
+        smallButton(box, "Remove saved PAT override", v -> showThemed(themedDialog("Remove saved GitHub PAT?")
+                .setView(dialogText("This removes only the PAT saved in Great Source AI. An automatic link from another Source app can still be used. Issue events stay in the local outbox until access is ready."))
+                .setPositiveButton("Remove", (d, w) -> { GitHubPatStore.clear(this); toast("Saved GitHub PAT override removed"); refreshSettingsSummaries(); })
                 .setNegativeButton("Cancel", null)));
         showSubPage("GitHub issue reporting", box);
+    }
+
+    private boolean muiAccessibilityEnabled() {
+        try {
+            String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled == null) return MuiAccessibilityService.available();
+            String full = getPackageName() + "/" + MuiAccessibilityService.class.getName();
+            String shortName = getPackageName() + "/.MuiAccessibilityService";
+            return enabled.contains(full) || enabled.contains(shortName);
+        } catch (Throwable t) { return MuiAccessibilityService.available(); }
+    }
+
+    private void openMuiAccessibilitySettings() {
+        toast("Turn on Great Source AI in Accessibility, then MUI can use other apps with your confirm.");
+        try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+        catch (Exception e) { toast("Open Settings \u2192 Accessibility and turn on Great Source AI"); }
+    }
+
+    /** MUI in-app controls are on by default. Android needs one manual Accessibility switch; ask once. */
+    private void maybePromptMuiAccessibility() {
+        if (locked || isFinishing() || isDestroyed() || prefs == null) return;
+        if (BuildConfig.TEST_HOOKS || prefs.getBoolean("muiAccessPrompted", false) || muiAccessibilityEnabled()) return;
+        prefs.edit().putBoolean("muiAccessPrompted", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Let MUI use other apps")
+                .setMessage("MUI controls are on by default. Android needs one switch from you: turn on Great Source AI in Accessibility. Then MUI can read screens, tap and type in other apps with your confirm.")
+                .setPositiveButton("Open Accessibility settings", (d, w) -> openMuiAccessibilitySettings())
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private String musicRequestText() {
+        if (chat == null) return "";
+        for (int i = chat.messages.size() - 1; i >= 0; i--) {
+            ChatStore.Message m = chat.messages.get(i);
+            if ("user".equals(m.role) && m.text != null) {
+                String u = m.text.replaceAll("\\s+", " ").trim();
+                if (!u.isEmpty() && u.length() <= 300) return u;
+            }
+        }
+        for (int i = chat.messages.size() - 1; i >= 0; i--) {
+            ChatStore.Message m = chat.messages.get(i);
+            if ("assistant".equals(m.role) && m.text != null) {
+                String yt = MusicHandoff.extractYouTubeUrl(m.text);
+                if (!yt.isEmpty()) return yt;
+                String r = Reply.plain(m.text).replaceAll("\\s+", " ").trim();
+                if (!r.isEmpty()) return r.length() > 300 ? r.substring(0, 300) : r;
+            }
+        }
+        return "";
+    }
+
+    private void sendToSourceMusic(String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) { toast("Nothing to send to Source Music yet"); return; }
+        if (locked) { toast("Unlock Great Source AI first"); return; }
+        if (bus != null && bus.sendMusic(this, q, true)) toast("Sent to Source Music");
+        else toast("Source Music is not installed or not signed with a trusted key");
     }
 
     private void handOff(String targetPkg) {

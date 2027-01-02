@@ -127,6 +127,23 @@ final class EcosystemBus {
         } catch (Exception e) { return false; }
     }
 
+    /** Sends a song request to Source Music. Android 14+ shares identity so Source Music can cert-check the sender. */
+    boolean sendMusic(Context activity, String query, boolean autoSave) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty() || !pinned(ctx, EcosystemPins.SOURCEMUSIC)) return false;
+        Intent i = new Intent(MusicHandoff.ACTION).setPackage(EcosystemPins.SOURCEMUSIC)
+                .putExtra(MusicHandoff.EXTRA_QUERY, q)
+                .putExtra(MusicHandoff.EXTRA_AUTOSAVE, autoSave)
+                .putExtra("source", EcosystemPins.GSAI);
+        if (i.resolveActivity(ctx.getPackageManager()) == null) return false;
+        try {
+            if (Build.VERSION.SDK_INT >= 34) activity.startActivity(i, ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+            else activity.startActivity(i);
+            handoffSent(EcosystemPins.SOURCEMUSIC, "Song request");
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
     static boolean installed(Context c, String pkg) { try { c.getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; } }
 
     /** Installed, exactly one current signer, SHA-256 equal to the pin. */

@@ -70,7 +70,8 @@ public final class GitHubPatStore {
         }
     }
 
-    public static String get(Context context) {
+    /** Only the PAT saved in this app's Keystore. Used by the provider and to detect a local override. */
+    public static String local(Context context) {
         if (context == null) return "";
         try {
             String stored = prefs(context).getString(KEY, "");
@@ -90,7 +91,20 @@ public final class GitHubPatStore {
         }
     }
 
+    /** Local Keystore PAT first, then a token linked from Source Hub or SourceBots. */
+    public static String get(Context context) {
+        String own = local(context);
+        if (!own.isEmpty()) return own;
+        return EcosystemTokenSync.githubPat(context);
+    }
+
     public static boolean has(Context context) { return !get(context).isEmpty(); }
+
+    public static String sourceLabel(Context context) {
+        if (!local(context).isEmpty()) return "PAT saved in Keystore";
+        String src = EcosystemTokenSync.githubPatSource(context);
+        return src.isEmpty() ? "Not connected" : "Auto-linked from " + src;
+    }
 
     public static void clear(Context context) {
         if (context == null) return;
