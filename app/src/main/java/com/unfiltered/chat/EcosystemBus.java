@@ -13,6 +13,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileWriter;
 import java.util.Date;
@@ -89,6 +91,15 @@ final class EcosystemBus {
     void itemDeleted(String kind, String item) { publish(EcosystemEvents.Type.ITEM_DELETED, "kind", kind, "item", item == null ? "" : item); }
     void handoffSent(String to, String title) { publish(EcosystemEvents.Type.HANDOFF, "to", to, "title", title == null ? "" : title); }
 
+    /** v1.1.1: sends a validated IssueEvent straight to Source Hub over the ecosystem bus. Returns deliveries. */
+    int issueReportedSync(JSONObject issueEvent) {
+        if (issueEvent == null) return 0;
+        EcosystemEvents.Event e = new EcosystemEvents.Event(
+                EcosystemPins.GSAI + ":issue:" + System.currentTimeMillis() + ":" + Long.toHexString(System.nanoTime()),
+                EcosystemPins.GSAI, EcosystemEvents.Type.ISSUE_EVENT, System.currentTimeMillis(), issueEvent);
+        return hub.publish(e);
+    }
+
     /** Called by the receiver (main thread): verifies the sender and applies the event. */
     boolean onIncoming(String json, String sender) { return hub.receive(json, sender, System.currentTimeMillis()); }
 
@@ -101,7 +112,12 @@ final class EcosystemBus {
     /** Opens the peer app with this conversation's summary + memory cursor (Android 14+: identity shared for verification). */
     boolean handOff(Context activity, String pkg, EcosystemEvents.Handoff h) {
         if (!pinned(ctx, pkg)) return false;
-        Intent i = new Intent(EcosystemEvents.ACTION_HANDOFF).setPackage(pkg).putExtra(EcosystemEvents.EXTRA_HANDOFF, h.encode());
+        Intent i = new Intent(EcosystemEvents.ACTION_HANDOFF).setPackage(pkg)
+                .putExtra(EcosystemEvents.EXTRA_HANDOFF, h.encode())
+                .putExtra("handoff", h.encode())
+                .putExtra("source", EcosystemPins.GSAI)
+                .putExtra("summary", h.summary == null ? "" : h.summary)
+                .putExtra("title", h.title == null ? "" : h.title);
         if (i.resolveActivity(ctx.getPackageManager()) == null) return false;
         try {
             if (Build.VERSION.SDK_INT >= 34) activity.startActivity(i, ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle());

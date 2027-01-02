@@ -26,7 +26,7 @@ final class EcosystemPins {
     static final Map<String, String> PINNED;
     static {
         Map<String, String> m = new HashMap<>();
-        m.put(SEVZ, CERT_SHARED); m.put(GSAI, CERT_SHARED); m.put(SOURCEHUB, CERT_SHARED); m.put(SOURCEBOTS, CERT_SOURCEBOTS);
+        m.put(SEVZ, CERT_SHARED); m.put(GSAI, CERT_SHARED); m.put(SOURCEHUB, CERT_SHARED); m.put(SOURCEBOTS, CERT_SHARED);
         PINNED = Collections.unmodifiableMap(m);
     }
 
@@ -35,7 +35,7 @@ final class EcosystemPins {
         String got = sha256Hex.toLowerCase(Locale.US).replace(":", "");
         String want = PINNED.get(pkg);
         if (want != null && want.equals(got)) return true;
-        return SOURCEBOTS.equals(pkg) && CERT_SHARED.equals(got);
+        return SOURCEBOTS.equals(pkg) && (CERT_SHARED.equals(got) || CERT_SOURCEBOTS.equals(got));
     }
 
     /** True when the signature-level permission is grantable between the two packages (same key). */

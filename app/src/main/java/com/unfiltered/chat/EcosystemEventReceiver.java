@@ -8,7 +8,14 @@ import android.content.Intent;
 public class EcosystemEventReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         if (i == null || !EcosystemEvents.ACTION_EVENT.equals(i.getAction())) return;
+        String raw = i.getStringExtra(EcosystemEvents.EXTRA_EVENT);
+        if (raw == null || raw.isEmpty()) raw = i.getStringExtra("envelope");
+        if (raw == null || raw.isEmpty()) return;
         String sender = EcosystemBus.sentFrom(this);
-        EcosystemBus.get(c).onIncoming(i.getStringExtra(EcosystemEvents.EXTRA_EVENT), sender);
+        if (sender == null) {
+            String named = EcosystemEvents.peekSender(raw);
+            if (named != null && EcosystemBus.pinned(c, named)) sender = named;
+        }
+        EcosystemBus.get(c).onIncoming(raw, sender);
     }
 }

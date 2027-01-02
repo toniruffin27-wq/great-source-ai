@@ -315,6 +315,15 @@ public class MainActivity extends Activity implements Reply.Host {
         return null;
     }
 
+    /** v1.1.1: next untried Source Cloud model (includes the frontier model), or null when all were tried. */
+    static String nextOnlineFallback(String failed, List<String> tried) {
+        for (String m : SourceCloudBridge.BRIDGE_MODELS) {
+            if (m.equals(failed) || (tried != null && tried.contains(m))) continue;
+            return m;
+        }
+        return null;
+    }
+
     /** Ranks OpenRouter's live free text models: big parameter counts, reasoning, long context, newest first. */
     static List<String> rankFree(JSONArray data) {
         List<Object[]> l = new ArrayList<>();
@@ -1981,7 +1990,7 @@ public class MainActivity extends Activity implements Reply.Host {
     }
 
     static final String CREDITS_URL = "https://openrouter.ai/settings/credits";
-    static final String CREDIT_LINE = "Today's free-model limit is used up (OpenRouter 429). Tap here to add $10 OpenRouter credit on OpenRouter's own page in your browser. The app never charges you or sees your card.";
+    static final String CREDIT_LINE = "All Source Cloud models are busy or out of quota right now. Great Source AI tried every cloud model and the tablet brain. Start Sev's brain in Termux, or download an on-device model in Settings > Add a model, for unlimited offline chat. Tap here to open credits only if you want to add more.";
 
     /** v4.7: only opens OpenRouter's credits page in the browser; she pays there. No payment code in the app. */
     private void openCredits() {
@@ -2129,11 +2138,11 @@ public class MainActivity extends Activity implements Reply.Host {
             String detail = errText(e);
             switch (code) {
                 case 401: return "Your API key was not accepted (401). Check it in Settings.";
-                case 402: return "This needs credits (402). Pick a free model in Settings, or add credits to your account.";
+                case 402: return "That model's cloud quota is empty (402). Great Source AI is trying the next cloud model and then the tablet brain.";
                 case 403: return "The provider refused this request (403). " + detail;
                 case 404: return "Model or address not found (404). Check the model name and base URL in Settings.";
                 case 408: return "The provider timed out (408). Try again.";
-                case 429: return "Too many requests (429). Free models allow 50 a day and can be busy; wait a moment and retry.";
+                case 429: return "That model is rate-limited or out of quota (429). Great Source AI is trying the next cloud model and then the tablet brain.";
                 default:
                     if (code >= 500) return "The provider had a problem (" + code + "). Try again in a moment.";
                     return detail;
@@ -2619,7 +2628,26 @@ public class MainActivity extends Activity implements Reply.Host {
                         else if (LocalLlm.isLocal(tm)) triedLocal = true;
                         else { triedOnline = true; onlineTries++; }
                     }
-                    boolean freeRetryDone = onlineTries >= 2 || (!sev && !local && fallbackFor(model) == null);
+                    // v1.1.1: on quota/limit/error, try every remaining Source Cloud model before the tablet brain.
+                    final String onlineFb = (!stopped && !local && !sev && online
+                            && !(e instanceof NetPolicy.Blocked) && !(e instanceof UnknownHostException)
+                            && !(e instanceof Net.HttpError && ((Net.HttpError) e).code == 401)
+                            && (route.bridge || SourceCloudBridge.isOneAiModel(model)))
+                            ? nextOnlineFallback(model, turnModels) : null;
+                    if (onlineFb != null) {
+                        if (target == null) {
+                            owner.messages.remove(am);
+                            View v = rowOf.remove(am);
+                            if (v != null) messageList.removeView(v);
+                        } else { am.text = oldText; am.model = oldModel; }
+                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "fallback chain: " + model + " failed (" + (e == null ? "empty reply" : e.getClass().getSimpleName()) + ") -> " + onlineFb);
+                        if (chat == owner) {
+                            toast("No answer from " + shortModel(model) + "; trying " + shortModel(onlineFb));
+                            requestReply(target, extra, onlineFb);
+                            return;
+                        }
+                    }
+                    boolean freeRetryDone = true;
                     SevBrain.Decision nextBrain = SevBrain.decide(sevAlways, sevFallback,
                             !online || (e instanceof UnknownHostException), NetPolicy.privateMode(),
                             triedOnline, errCode, errMsg,
@@ -2662,24 +2690,7 @@ public class MainActivity extends Activity implements Reply.Host {
                         if (!local && !sev) refreshUsageAsync();
                         return;
                     }
-                    // v4.5: one automatic fallback to another free model before showing Retry (each attempt is a real request)
-                    final String fb = forcedModel == null && !stopped && !local && !sev
-                            && !(e instanceof NetPolicy.Blocked)
-                            && !(e instanceof Net.HttpError && (((Net.HttpError) e).code == 401 || ((Net.HttpError) e).code == 402))
-                            && !(e instanceof UnknownHostException) && online && !isDailyLimit(e) && !SourceCloudBridge.isOneAiModel(model) ? fallbackFor(model) : null;
-                    if (fb != null) {
-                        if (target == null) {
-                            owner.messages.remove(am);
-                            View v = rowOf.remove(am);
-                            if (v != null) messageList.removeView(v);
-                        } else { am.text = oldText; am.model = oldModel; }
-                        if (BuildConfig.TEST_HOOKS) Log.i("GSAI-TEST", "fallback: " + model + " failed (" + (e == null ? "empty reply" : e.getClass().getSimpleName()) + ") -> " + fb);
-                        if (chat == owner) {
-                            toast("No answer from " + shortModel(model) + "; trying " + shortModel(fb));
-                            requestReply(target, extra, fb);
-                            return;
-                        }
-                    }
+                    // v1.1.1: the online model chain above tries every remaining cloud model before the tablet brain.
                     // failure: restore previous state, keep the user's message, offer Retry
                     if (target == null) {
                         owner.messages.remove(am);
@@ -3685,7 +3696,14 @@ public class MainActivity extends Activity implements Reply.Host {
         String a = i.getAction();
         if (EcosystemEvents.ACTION_HANDOFF.equals(a)) {
             String caller = bridgeCaller(i);
-            EcosystemEvents.Handoff h = EcosystemEvents.decodeHandoff(i.getStringExtra(EcosystemEvents.EXTRA_HANDOFF), caller, System.currentTimeMillis());
+            String raw = i.getStringExtra(EcosystemEvents.EXTRA_HANDOFF);
+            if (raw == null || raw.isEmpty()) raw = i.getStringExtra("handoff");
+            long now = System.currentTimeMillis();
+            EcosystemEvents.Handoff h = EcosystemEvents.decodeHandoff(raw, caller, now);
+            if (h == null && raw != null && caller == null) {
+                String named = EcosystemEvents.peekSender(raw);
+                if (named != null && EcosystemBus.pinned(this, named)) h = EcosystemEvents.decodeHandoff(raw, named, now);
+            }
             if (h != null) {
                 pendingHandoff = h;
                 pendingAction = EcosystemEvents.ACTION_HANDOFF;
@@ -4986,13 +5004,14 @@ public class MainActivity extends Activity implements Reply.Host {
                     return;
                 }
                 try {
-                    File out = new File(getCacheDir(), "studio-speech.mp3");
+                    if (token != speakToken) return;
+                    File out = new File(getCacheDir(), "studio-speech-" + token + "-" + System.nanoTime() + ".mp3");
                     ChatStore.write(out, a);
                     if (player != null) { try { player.release(); } catch (Exception ignored) {} }
                     player = new MediaPlayer();
                     player.setDataSource(out.getAbsolutePath());
-                    player.setOnCompletionListener(mp -> { if (token == speakToken && onDone != null) onDone.run(); });
-                    player.setOnErrorListener((mp, what, extra) -> { if (token == speakToken && onDone != null) onDone.run(); return true; });
+                    player.setOnCompletionListener(mp -> { try { out.delete(); } catch (Exception ignored) {} if (token == speakToken && onDone != null) onDone.run(); });
+                    player.setOnErrorListener((mp, what, extra) -> { try { out.delete(); } catch (Exception ignored) {} if (token == speakToken && onDone != null) onDone.run(); return true; });
                     player.prepare();
                     player.start();
                 } catch (Exception ex) {
@@ -6200,7 +6219,7 @@ public class MainActivity extends Activity implements Reply.Host {
     private void showOverflow(View anchor) {
         PopupMenu pm = new PopupMenu(this, anchor);
         String[] items = {"New chat", "All chats", "Export this chat", "Usage", "Voices", "Settings", "About", "Lock now", "Open Dialogue in a new chat", "Memory", "Privacy", "Share all pictures & videos in this chat", "Picture library", "Brain", "Manual",
-                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots"};
+                "Live voice transcript", "Bots (SourceBots)", "Choose model", memoryOn() ? "Memory: on (tap to turn off)" : "Memory: off (tap to turn on)", dockRail() || !LuxeTokens.twoPane(getResources().getConfiguration().screenWidthDp) ? "Rail: docked" : "Rail: full screen", "Deletion audit log", "Long-term memory", "Hand off to SEVZ", "Hand off to SourceBots", "Hand off to Source Hub"};
         for (int i = 0; i < items.length; i++) pm.getMenu().add(0, i, i, items[i]);
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -6226,6 +6245,7 @@ public class MainActivity extends Activity implements Reply.Host {
                 case 21: showLongTermMemory(); break;
                 case 22: handOff(EcosystemPins.SEVZ); break;
                 case 23: handOff(EcosystemPins.SOURCEBOTS); break;
+                case 24: handOff(EcosystemPins.SOURCEHUB); break;
                 case 19: prefs.edit().putBoolean("railDocked", !prefs.getBoolean("railDocked", true)).apply(); applySidebar(); break;
                 default: stopTalk(); showLock(); break;
             }

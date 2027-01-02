@@ -60,7 +60,10 @@ public final class EcoIssueReporter {
             try {
                 IssueOutbox box = outbox(appCtx);
                 if (box.add(ev)) {
-                    if (!GitHubPatStore.has(appCtx)) warnOnce(appCtx, ev);
+                    int delivered = 0;
+                    try { delivered = EcosystemBus.get(appCtx).issueReportedSync(ev); } catch (Throwable ignored) {}
+                    if (delivered > 0) warnDelivered(appCtx, ev);
+                    else if (!GitHubPatStore.has(appCtx)) warnOnce(appCtx, ev);
                     flushNow(appCtx);
                 }
             } catch (Exception ignored) {}
@@ -114,6 +117,22 @@ public final class EcoIssueReporter {
         } finally {
             Net.PURPOSE.remove();
         }
+    }
+
+    /** v1.1.1: honest notice when Source Hub accepted the issue over the live bus. */
+    private static void warnDelivered(Context context, JSONObject ev) {
+        try {
+            String fp = ev.optString("fingerprint", "");
+            if (fp.isEmpty()) return;
+            SharedPreferences p = context.getSharedPreferences(WARN_PREFS, Context.MODE_PRIVATE);
+            String key = "w_" + fp;
+            if (p.getBoolean(key, false)) return;
+            p.edit().putBoolean(key, true).apply();
+            int id = EcoNotify.ISSUE_ID + Math.abs(fp.hashCode() % 500);
+            EcoNotify.issue(context, id, "Issue sent to Source Hub",
+                    "Great Source AI sent a " + ev.optString("severity", "warning") + " issue to Source Hub. Tap to open Issue & Health.");
+            Log.i("GSAI-Eco", "issue delivered " + ev.optString("code", ""));
+        } catch (Exception ignored) {}
     }
 
     /** One local warning per fingerprint; text contains no secret, prompt or personal data. */

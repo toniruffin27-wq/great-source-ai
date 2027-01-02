@@ -31,7 +31,7 @@ final class EcosystemEvents {
     static final int VERSION = 1, MAX_BYTES = 16 * 1024;
     static final long MAX_AGE_MS = 10 * 60_000L, MAX_SKEW_MS = 2 * 60_000L;
 
-    enum Type { MEMORY_FACT, TURN_UPDATED, ATTACHMENT_PARSED, ITEM_DELETED, STATUS, HANDOFF }
+    enum Type { MEMORY_FACT, TURN_UPDATED, ATTACHMENT_PARSED, ITEM_DELETED, STATUS, HANDOFF, ISSUE_EVENT }
 
     static final List<String> APPS = Collections.unmodifiableList(Arrays.asList(EcosystemPins.SEVZ, EcosystemPins.SOURCEBOTS, EcosystemPins.GSAI, EcosystemPins.SOURCEHUB));
 
@@ -58,20 +58,61 @@ final class EcosystemEvents {
      * cert-pinned by the caller); the payload's "from" must match it. Returns null for anything off.
      */
     static Event decode(String json, String verifiedSender, long now) {
+        return decodeAny(json, verifiedSender, now, false);
+    }
+
+    /** v1.1.1: accepts both the standard envelope and the SourceBots envelope + type names. */
+    static Event decodeAny(String json, String verifiedSender, long now, boolean strictSender) {
         if (json == null || verifiedSender == null || json.length() > MAX_BYTES) return null;
         try {
             JSONObject o = new JSONObject(json);
-            if (o.optInt("v") != VERSION) return null;
-            String from = o.optString("from");
+            String from, rawType, id;
+            long ts;
+            JSONObject d;
+            if (o.has("source") && o.has("payload")) {
+                from = o.optString("source", "");
+                rawType = mapLegacyType(o.optString("type", ""));
+                id = o.optString("id", "");
+                ts = o.optLong("ts", 0);
+                d = o.optJSONObject("payload");
+            } else {
+                if (o.optInt("v") != VERSION) return null;
+                from = o.optString("from", "");
+                rawType = mapLegacyType(o.optString("type", ""));
+                id = o.optString("id", "");
+                ts = o.optLong("ts", 0);
+                d = o.optJSONObject("data");
+            }
             if (!from.equals(verifiedSender) || !APPS.contains(from)) return null;
-            Type t = Type.valueOf(o.optString("type"));
-            long ts = o.optLong("ts");
+            if (rawType == null) rawType = Type.STATUS.name();
+            Type t = Type.valueOf(rawType);
             if (ts <= 0 || now - ts > MAX_AGE_MS || ts - now > MAX_SKEW_MS) return null;
-            String id = o.optString("id");
-            if (id.isEmpty()) return null;
-            JSONObject d = o.optJSONObject("data");
+            if (id.isEmpty()) id = from + ":" + ts;
             return new Event(id, from, t, ts, d);
         } catch (Exception e) { return null; }
+    }
+
+    /** Sender package named in either envelope format (used only after the receiver cert-pins the app). */
+    static String peekSender(String json) {
+        if (json == null || json.length() > MAX_BYTES) return null;
+        try {
+            JSONObject o = new JSONObject(json);
+            if (o.has("source")) return o.optString("source", "");
+            if (o.has("from")) return o.optString("from", "");
+            return null;
+        } catch (Exception e) { return null; }
+    }
+
+    static String mapLegacyType(String t) {
+        if (t == null) return null;
+        switch (t) {
+            case "MEMORY_WRITTEN": return "MEMORY_FACT";
+            case "TURN_COMPLETED": return "TURN_UPDATED";
+            case "BOT_DELETED": return "ITEM_DELETED";
+            case "CONTEXT_HANDOFF": return "HANDOFF";
+            case "CI_STATUS": case "CI_HEALED": case "BOT_CREATED": case "STATE_SYNC": return "STATUS";
+            default: return t;
+        }
     }
 
     /** Remembers the last 512 event ids so a re-delivered event is applied once. */
@@ -91,6 +132,7 @@ final class EcosystemEvents {
             case ITEM_DELETED: return app + " deleted " + DeletionAudit.kindLabel(e.data.optString("kind")).toLowerCase(java.util.Locale.US) + " \u201C" + clip(e.data.optString("item"), 50) + "\u201D";
             case STATUS: return app + ": " + clip(e.data.optString("text", "status changed"), 120);
             case HANDOFF: return app + " handed this conversation over";
+            case ISSUE_EVENT: return app + " sent an issue to Source Hub: " + clip(e.data.optString("code", "error") + " \u2014 " + e.data.optString("message", ""), 100);
             default: return app + " update";
         }
     }
@@ -111,10 +153,15 @@ final class EcosystemEvents {
         if (json == null || verifiedSender == null || json.length() > MAX_BYTES) return null;
         try {
             JSONObject o = new JSONObject(json);
-            if (o.optInt("v") != VERSION || !verifiedSender.equals(o.optString("from")) || !APPS.contains(verifiedSender)) return null;
-            long ts = o.optLong("ts");
+            String from = o.optString("from", o.optString("source", ""));
+            if (!verifiedSender.equals(from) || !APPS.contains(verifiedSender)) return null;
+            long ts = o.optLong("ts", 0);
             if (ts <= 0 || now - ts > MAX_AGE_MS || ts - now > MAX_SKEW_MS) return null;
-            return new Handoff(verifiedSender, o.optString("chatId"), o.optString("title"), o.optString("summary"), o.optLong("memoryCursor"), ts);
+            String cursor = o.has("memoryCursor") ? o.optString("memoryCursor", "0") : o.optString("cursor", "0");
+            long mc = 0;
+            try { mc = Long.parseLong(cursor.trim()); } catch (Exception ignored) {}
+            return new Handoff(from, o.optString("chatId", o.optString("threadId", "")),
+                    o.optString("title", ""), o.optString("summary", ""), mc, ts);
         } catch (Exception e) { return null; }
     }
 
@@ -160,7 +207,7 @@ final class EcosystemEvents {
         /** Incoming event: sender already identified by Android; cert pin re-checked here. Returns true when applied. */
         boolean receive(String json, String sender, long now) {
             if (sender == null || sender.equals(self) || !trust.pinnedAndInstalled(sender)) return false;
-            Event e = decode(json, sender, now);
+            Event e = decodeAny(json, sender, now, true);
             if (e == null || !dedupe.first(e.id)) return false;
             switch (e.type) {
                 case MEMORY_FACT: sink.memory(e.from, e.data.optString("text"), e.ts); break;

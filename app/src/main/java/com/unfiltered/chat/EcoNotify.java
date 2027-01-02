@@ -103,9 +103,16 @@ public final class EcoNotify {
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setOngoing(ongoing)
                 .setAutoCancel(!ongoing);
-        Intent open = new Intent(context, MainActivity.class);
-        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent pi = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        boolean issue = CHANNEL_ISSUES.equals(channel);
+        Intent open = null;
+        if (issue) {
+            try { open = context.getPackageManager().getLaunchIntentForPackage("com.source.hub"); } catch (Exception ignored) {}
+            if (open != null) open.putExtra("openPage", 13);
+        }
+        if (open == null) open = new Intent(context, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(context, issue ? 1 : 0, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         b.setContentIntent(pi);
         return b;
     }
