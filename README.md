@@ -13,6 +13,10 @@ a day/night sky and a tablet layout.
 Status: JVM unit tests and the Android debug build pass locally. **UNTESTED on physical tablets.** Use
 [HARDWARE-TEST-CHECKLIST.md](HARDWARE-TEST-CHECKLIST.md) before calling a release finished.
 
+The shared manual for the four Source apps is [SOURCE-APPS-MANUAL.md](SOURCE-APPS-MANUAL.md). It covers what
+each app can do and how to build, test, sign, and install each app by hand. A PDF copy is attached to the
+[latest release](../../releases/latest).
+
 ## What it does
 
 - **AI chat:** streamed replies with Stop, Retry, Regenerate, Copy, Edit and feedback controls. Replies show

@@ -114,7 +114,8 @@ jobs:
           APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK_NAME}"
           INSTALL_BUTTON="[![Download & Install APK](https://img.shields.io/badge/⬇_DOWNLOAD_%26_INSTALL_APK-${TAG}-C97B50?style=for-the-badge&logo=android&logoColor=white)](${APK_URL})"
           INSTALL_LINK="**[Tap here to download & install ${APK_NAME} directly](${APK_URL})**"
-          NOTES="${INSTALL_BUTTON}"$'\n\n'"${INSTALL_LINK}"$'\n\n'"${NOTES}"
+          MANUAL_LINK="**Manual:** [Source Apps manual](https://github.com/${GITHUB_REPOSITORY}/blob/main/SOURCE-APPS-MANUAL.md) · [Download the PDF manual](https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/SOURCE-APPS-MANUAL.pdf) — what each app can do and how to build, test, sign, and install each app by hand."
+          NOTES="${INSTALL_BUTTON}"$'\n\n'"${INSTALL_LINK}"$'\n\n'"${MANUAL_LINK}"$'\n\n'"${NOTES}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${{ steps.apk.outputs.file }}" ${{ steps.apk.outputs.aab }} --clobber
             gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES"
